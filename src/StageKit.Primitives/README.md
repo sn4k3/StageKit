@@ -134,7 +134,8 @@ using var token = HostSystem.PreventSleep(keepDisplayOn: true);
 ```
 
 Windows uses `SetThreadExecutionState`, macOS manages a background `caffeinate` process, and Linux invokes
-`systemd-inhibit`.
+`systemd-inhibit`. The macOS helper exits with the app, and on .NET 11 the Linux helper does too, so a crash that skips
+disposing the token cannot keep the system awake.
 
 Query host power, battery charge percentage, and charging state:
 
@@ -483,6 +484,11 @@ startInfo.Environment["STAGEKIT_MODE"] = "maintenance";
 
 ProcessOutput output = await ProcessHelper.GetProcessOutputAsync(startInfo, cancellationToken);
 ```
+
+Besides `ExitCode`, `StandardOutput`, and `StandardError`, a `ProcessOutput` carries the same data as the .NET 11
+`ProcessTextOutput` on every target framework: `ProcessId` (zero when the process did not start), `Canceled`, and the
+Unix `Signal` that terminated the process (reported on .NET 11 only). On .NET 11, `new ProcessOutput(textOutput)`
+converts a `Process.RunAndCaptureText(...)` result.
 
 Pass an `IEnumerable<string>` to `CreateShellProcessStartInfo(...)` to supply the command plus additional shell
 arguments. The factory prepends `/d /c` on Windows or `-c` elsewhere.

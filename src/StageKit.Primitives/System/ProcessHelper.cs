@@ -1546,6 +1546,10 @@ public static class ProcessHelper
     {
         ConfigureOutputCapture(processStartInfo);
 
+#if NET11_0_OR_GREATER
+        // No timeout is applied, so the BCL helper's child-only kill never triggers and the contract is unchanged.
+        return new ProcessOutput(Process.RunAndCaptureText(processStartInfo));
+#else
         using var process = Process.Start(processStartInfo);
 
         if (process is null)
@@ -1561,7 +1565,11 @@ public static class ProcessHelper
         return new ProcessOutput(
             process.ExitCode,
             standardOutput.GetAwaiter().GetResult(),
-            standardError.GetAwaiter().GetResult());
+            standardError.GetAwaiter().GetResult(),
+            process.Id,
+            false,
+            null);
+#endif
     }
 
     private static async Task<ProcessOutput> GetProcessOutputCoreAsync(
@@ -1579,17 +1587,36 @@ public static class ProcessHelper
             return new ProcessOutput(-1, string.Empty, string.Empty);
         }
 
-        var standardOutput = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var standardError = process.StandardError.ReadToEndAsync(cancellationToken);
-
+        // Process.RunAndCaptureTextAsync is not used here: on cancellation it kills only the direct child, while this
+        // helper kills the whole tree so commands spawned by a shell do not outlive the caller.
         try
         {
+#if NET11_0_OR_GREATER
+            var (standardOutput, standardError) =
+                await process.ReadAllTextAsync(cancellationToken).ConfigureAwait(false);
+            var exitStatus = await process.WaitForExitStatusAsync(cancellationToken).ConfigureAwait(false);
+
+            return new ProcessOutput(
+                exitStatus.ExitCode,
+                standardOutput,
+                standardError,
+                process.Id,
+                exitStatus.Canceled,
+                exitStatus.Signal);
+#else
+            var standardOutput = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var standardError = process.StandardError.ReadToEndAsync(cancellationToken);
+
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
 
             return new ProcessOutput(
                 process.ExitCode,
                 await standardOutput.ConfigureAwait(false),
-                await standardError.ConfigureAwait(false));
+                await standardError.ConfigureAwait(false),
+                process.Id,
+                false,
+                null);
+#endif
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1603,6 +1630,14 @@ public static class ProcessHelper
         bool waitForCompletion,
         int waitTimeout)
     {
+#if NET11_0_OR_GREATER
+        if (!waitForCompletion && CanStartAndForget(processStartInfo))
+        {
+            Process.StartAndForget(processStartInfo);
+            return 0;
+        }
+#endif
+
         using var process = Process.Start(processStartInfo);
 
         if (process is null)
@@ -1615,7 +1650,20 @@ public static class ProcessHelper
             return 0;
         }
 
+#if NET11_0_OR_GREATER
+        // Process.Run is not used: it rejects shell execution and kills the process on timeout, while this helper
+        // supports both and leaves a timed-out process running.
+        if (waitTimeout == Timeout.Infinite)
+        {
+            return process.WaitForExitStatus().ExitCode;
+        }
+
+        return process.TryWaitForExitStatus(TimeSpan.FromMilliseconds(waitTimeout), out var exitStatus)
+            ? exitStatus.ExitCode
+            : -1;
+#else
         return process.WaitForExit(waitTimeout) ? process.ExitCode : -1;
+#endif
     }
 
     private static async Task<int> StartProcessCoreAsync(
@@ -1627,6 +1675,14 @@ public static class ProcessHelper
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+#if NET11_0_OR_GREATER
+        if (!waitForCompletion && CanStartAndForget(processStartInfo))
+        {
+            Process.StartAndForget(processStartInfo);
+            return 0;
+        }
+#endif
+
         using var process = Process.Start(processStartInfo);
         if (process is null)
         {
@@ -1638,14 +1694,22 @@ public static class ProcessHelper
             return 0;
         }
 
+        // Process.RunAsync is not used: it rejects shell execution, always kills on cancellation, and kills only the
+        // direct child, while this helper kills the whole tree and only when killOnCancellation is requested.
         using var timeoutSource = waitTimeout == Timeout.Infinite ? null : new CancellationTokenSource(waitTimeout);
         using var linkedSource = timeoutSource is null
             ? null
             : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
         try
         {
+#if NET11_0_OR_GREATER
+            var exitStatus = await process.WaitForExitStatusAsync(linkedSource?.Token ?? cancellationToken)
+                .ConfigureAwait(false);
+            return exitStatus.ExitCode;
+#else
             await process.WaitForExitAsync(linkedSource?.Token ?? cancellationToken).ConfigureAwait(false);
             return process.ExitCode;
+#endif
         }
         catch (OperationCanceledException)
         {
@@ -1677,6 +1741,20 @@ public static class ProcessHelper
             return -1;
         }
     }
+
+#if NET11_0_OR_GREATER
+    /// <summary>
+    /// Determines whether a fire-and-forget launch can use <see cref="Process.StartAndForget(ProcessStartInfo)"/>,
+    /// which rejects shell execution and redirected streams.
+    /// </summary>
+    private static bool CanStartAndForget(ProcessStartInfo processStartInfo)
+    {
+        return !processStartInfo.UseShellExecute &&
+               !processStartInfo.RedirectStandardInput &&
+               !processStartInfo.RedirectStandardOutput &&
+               !processStartInfo.RedirectStandardError;
+    }
+#endif
 
     private static ProcessStartInfo CreateArgumentListProcessStartInfo(
         string name,

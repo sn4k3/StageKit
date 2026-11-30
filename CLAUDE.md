@@ -16,7 +16,7 @@ These MCP tools are configured at the user level and available in this repo:
 
 ## Build & Test
 
-The four packed libraries (`StageKit`, `StageKit.Primitives`, `StageKit.Runtime`, `StageKit.Updatum`) multi-target `net8.0` and `net10.0` (see `Directory.Build.props`). Everything else — `StageKit.Fallout`, the demos, `builds/build`, and all test projects — pins `net10.0` only. Tests are xUnit v3 (run as executables via the Microsoft Testing Platform).
+The four packed libraries (`StageKit`, `StageKit.Primitives`, `StageKit.Runtime`, `StageKit.Updatum`) multi-target `net8.0`, `net10.0`, and `net11.0` (see `Directory.Build.props`). `StageKit.Fallout` targets `net10.0` and `net11.0`; the demos, `builds/build`, and all test projects pin `net11.0` only (so tests exercise the `NET11_0_OR_GREATER` code paths). Tests are xUnit v3 (run as executables via the Microsoft Testing Platform).
 
 ```powershell
 dotnet restore
@@ -31,7 +31,7 @@ dotnet run --project .\tests\StageKit.Tests\StageKit.Tests.csproj --configuratio
 ```
 
 Test projects: `tests/StageKit.Tests` (core + Primitives + Runtime), `tests/StageKit.Demo.Tests` (Avalonia headless),
-`tests/StageKit.Updatum.Tests`, `tests/StageKit.Fallout.Tests`. `--framework net10.0` is redundant (single TFM) but harmless.
+`tests/StageKit.Updatum.Tests`, `tests/StageKit.Fallout.Tests`. `--framework net11.0` is redundant (single TFM) but harmless.
 
 Run a single test:
 
@@ -115,7 +115,7 @@ From `CONTRIBUTING.md` / `AGENTS.md` — enforced by review, not tooling:
 - Prefix factory methods with `Create`; query/measurement methods with `Get`.
 - Use C# 14 explicit `extension` blocks for new extensions where appropriate.
 - Prefer `ArgumentNullException.ThrowIfNull(...)` / `ArgumentException.ThrowIfNullOrWhiteSpace(...)` for guard clauses.
-- Multi-target compatibility: gate `Lock` with `#if NET10_0_OR_GREATER`, fall back to `object` for net8.0 (see `RootSettingsFile`, `UnhandledExceptions`). Never let an unguarded net10-only API into the four packed libraries.
+- Multi-target compatibility: gate `Lock` with `#if NET10_0_OR_GREATER`, fall back to `object` for net8.0 (see `RootSettingsFile`, `UnhandledExceptions`). Never let an unguarded net10-only API into the four packed libraries. Likewise gate .NET 11 APIs with `#if NET11_0_OR_GREATER` and keep the older path (see `ProcessHelper`'s private core methods). Check the new API's semantics before substituting it: e.g. .NET 11 `Process.Run`/`RunAsync`/`RunAndCaptureTextAsync` kill only the direct child on timeout/cancel, reject `UseShellExecute`, and `RunAsync` returns `Canceled` instead of throwing — so `ProcessHelper` keeps its own tree-kill and wait logic and only uses `StartAndForget`, `WaitForExitStatus*`, `TryWaitForExitStatus`, `RunAndCaptureText`, and `ReadAllTextAsync`.
 - Do not add new runtime dependencies to the packed libraries without clear benefit.
 - Preserve each file's existing line endings (repo is LF) when editing.
 - Public API changes want XML docs, a focused test, a README note when user-facing, and a `CHANGELOG.md` entry in the top section. Do not rename public types without flagging the breaking change.

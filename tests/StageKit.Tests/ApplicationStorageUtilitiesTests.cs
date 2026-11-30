@@ -108,6 +108,92 @@ public sealed class ApplicationStorageUtilitiesTests
     }
 
     [Fact]
+    public async Task ApplicationBackup_CreateAsync_PreservesFileLastWriteTime()
+    {
+        var sourcePath = CreateTempDirectory();
+        var backupPath = Path.Combine(CreateTempDirectory(), "backup.zip");
+        var filePath = Path.Combine(sourcePath, "app.json");
+        await File.WriteAllTextAsync(filePath, "value", TestContext.Current.CancellationToken);
+        var lastWriteTime = new DateTime(2020, 5, 17, 10, 30, 0, DateTimeKind.Local);
+        File.SetLastWriteTime(filePath, lastWriteTime);
+
+        var createdPath = await ApplicationBackup.CreateAsync(
+            new ApplicationBackupOptions { SourceDirectoryPath = sourcePath, DestinationFilePath = backupPath },
+            TestContext.Current.CancellationToken);
+
+        using var archive = ZipFile.OpenRead(createdPath);
+        var entry = Assert.Single(archive.Entries);
+        // Zip timestamps have a two-second resolution.
+        Assert.Equal(lastWriteTime, entry.LastWriteTime.LocalDateTime, TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public void ApplicationBackup_CreateAndRestore_WithPassword_EncryptsEntries()
+    {
+        var sourcePath = CreateTempDirectory();
+        var restorePath = CreateTempDirectory();
+        var backupPath = Path.Combine(CreateTempDirectory(), "backup.zip");
+        File.WriteAllText(Path.Combine(sourcePath, "app.json"), "value");
+
+        var createdPath = ApplicationBackup.Create(new ApplicationBackupOptions
+        {
+            SourceDirectoryPath = sourcePath,
+            DestinationFilePath = backupPath,
+            Password = "secret".AsMemory(),
+        });
+
+        using (var archive = ZipFile.OpenRead(createdPath))
+        {
+            Assert.All(archive.Entries, entry => Assert.Equal(ZipEncryptionMethod.Aes256, entry.EncryptionMethod));
+        }
+
+        Assert.Throws<InvalidDataException>(() => ApplicationBackup.Restore(createdPath, restorePath));
+        Assert.Throws<InvalidDataException>(() =>
+            ApplicationBackup.Restore(createdPath, "wrong".AsMemory(), restorePath));
+
+        ApplicationBackup.Restore(createdPath, "secret".AsMemory(), restorePath);
+
+        Assert.Equal("value", File.ReadAllText(Path.Combine(restorePath, "app.json")));
+    }
+
+    [Fact]
+    public async Task ApplicationBackup_CreateAndRestoreAsync_WithPassword_EncryptsEntries()
+    {
+        var sourcePath = CreateTempDirectory();
+        var restorePath = CreateTempDirectory();
+        var backupPath = Path.Combine(CreateTempDirectory(), "backup.zip");
+        await File.WriteAllTextAsync(
+            Path.Combine(sourcePath, "app.json"),
+            "value",
+            TestContext.Current.CancellationToken);
+
+        var createdPath = await ApplicationBackup.CreateAsync(
+            new ApplicationBackupOptions
+            {
+                SourceDirectoryPath = sourcePath,
+                DestinationFilePath = backupPath,
+                Password = "secret".AsMemory(),
+                EncryptionMethod = ZipEncryptionMethod.Aes128,
+            },
+            TestContext.Current.CancellationToken);
+
+        using (var archive = ZipFile.OpenRead(createdPath))
+        {
+            Assert.All(archive.Entries, entry => Assert.Equal(ZipEncryptionMethod.Aes128, entry.EncryptionMethod));
+        }
+
+        await ApplicationBackup.RestoreAsync(
+            createdPath,
+            "secret".AsMemory(),
+            restorePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("value", await File.ReadAllTextAsync(
+            Path.Combine(restorePath, "app.json"),
+            TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public void ApplicationBackup_CreateWithoutDestination_UsesUniquePaths()
     {
         var originalProfilePath = ApplicationKit.ProfilePath;
@@ -280,6 +366,45 @@ public sealed class ApplicationStorageUtilitiesTests
 
             Assert.NotNull(archive.GetEntry("configs/settings.json"));
             Assert.NotNull(archive.GetEntry("logs/app.log"));
+        }
+        finally
+        {
+            ApplicationKit.ProfilePath = originalProfilePath;
+        }
+    }
+
+    [Fact]
+    public void SupportBundleExporter_Export_WithPassword_EncryptsEveryEntry()
+    {
+        var originalProfilePath = ApplicationKit.ProfilePath;
+        var profilePath = CreateTempDirectory();
+        var bundlePath = Path.Combine(CreateTempDirectory(), "support.zip");
+
+        try
+        {
+            ApplicationKit.ProfilePath = profilePath;
+            Directory.CreateDirectory(ApplicationKit.LogsPath);
+            File.WriteAllText(Path.Combine(ApplicationKit.LogsPath, "app.log"), "log");
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => SupportBundleExporter.Export(new SupportBundleOptions
+            {
+                DestinationFilePath = bundlePath,
+                Password = "secret".AsMemory(),
+                EncryptionMethod = ZipEncryptionMethod.None,
+            }));
+
+            SupportBundleExporter.Export(new SupportBundleOptions
+            {
+                DestinationFilePath = bundlePath,
+                Password = "secret".AsMemory(),
+            });
+
+            using var archive = ZipFile.OpenRead(bundlePath);
+            Assert.NotNull(archive.GetEntry("manifest.json"));
+            Assert.NotNull(archive.GetEntry("logs/app.log"));
+            Assert.All(archive.Entries, entry => Assert.Equal(ZipEncryptionMethod.Aes256, entry.EncryptionMethod));
+            using var reader = new StreamReader(archive.GetEntry("logs/app.log")!.Open("secret"));
+            Assert.Equal("log", reader.ReadToEnd());
         }
         finally
         {

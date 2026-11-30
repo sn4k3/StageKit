@@ -1,3 +1,7 @@
+#if NET11_0_OR_GREATER
+using System.IO.Compression;
+#endif
+
 namespace StageKit;
 
 /// <summary>
@@ -34,4 +38,28 @@ public sealed class SupportBundleOptions
     /// Gets or sets optional caller-supplied notes written into the support bundle manifest.
     /// </summary>
     public string? Notes { get; set; }
+
+#if NET11_0_OR_GREATER
+    /// <summary>
+    /// Gets or sets the password used to encrypt every bundle entry, including the manifest. Empty (the default)
+    /// creates an unencrypted bundle.
+    /// </summary>
+    /// <remarks>Available on .NET 11 or later.</remarks>
+    public ReadOnlyMemory<char> Password { get; set; }
+
+    /// <summary>
+    /// Gets or sets the encryption method used when <see cref="Password"/> is set. Defaults to
+    /// <see cref="ZipEncryptionMethod.Aes256"/>.
+    /// </summary>
+    public ZipEncryptionMethod EncryptionMethod { get; set; } = ZipEncryptionMethod.Aes256;
+#endif
+
+    internal ArchiveEncryption CreateArchiveEncryption()
+    {
+#if NET11_0_OR_GREATER
+        return ArchiveEncryption.Create(Password, EncryptionMethod);
+#else
+        return default;
+#endif
+    }
 }

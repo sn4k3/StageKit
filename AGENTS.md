@@ -106,6 +106,12 @@ private readonly object _lock = new();
 
 Do not introduce `net10.0`-only APIs into shared code unless they are guarded.
 
+Gate .NET 11 APIs with `#if NET11_0_OR_GREATER` and keep the older path (see `ProcessHelper`'s private core methods).
+Check the new API's semantics before substituting it: .NET 11 `Process.Run`/`RunAsync`/`RunAndCaptureTextAsync` kill
+only the direct child on timeout or cancellation, reject `UseShellExecute`, and `RunAsync` returns `Canceled` instead of
+throwing. `ProcessHelper` therefore keeps its own tree-kill and wait logic and only uses `StartAndForget`,
+`WaitForExitStatus*`, `TryWaitForExitStatus`, `RunAndCaptureText`, and `ReadAllTextAsync`.
+
 Maintain multi-targeting compatibility when changing library code.
 
 ## Architecture Notes

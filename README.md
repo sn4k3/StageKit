@@ -573,7 +573,15 @@ var asyncBackupPath = await ApplicationBackup.CreateAsync();
 await ApplicationBackup.RestoreAsync(asyncBackupPath);
 ```
 
-Export a diagnostics bundle for support:
+On .NET 11 or later, set `Password` to encrypt every entry (AES-256 by default; change it with `EncryptionMethod`) and
+restore with the password overload. A missing or wrong password throws `InvalidDataException`:
+
+```csharp
+var encryptedPath = ApplicationBackup.Create(new ApplicationBackupOptions { Password = password.AsMemory() });
+ApplicationBackup.Restore(encryptedPath, password.AsMemory());
+```
+
+Export a diagnostics bundle for support (`SupportBundleOptions.Password` encrypts it the same way on .NET 11):
 
 ```csharp
 var bundlePath = SupportBundleExporter.Export(new SupportBundleOptions

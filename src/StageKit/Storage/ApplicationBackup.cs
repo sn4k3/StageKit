@@ -20,6 +20,7 @@ public static class ApplicationBackup
         var sourceDirectoryPath = Path.GetFullPath(options.SourceDirectoryPath);
         var destinationFilePath = Path.GetFullPath(options.DestinationFilePath ?? CreateDefaultBackupPath());
         var backupsDirectoryPath = Path.GetFullPath(ApplicationKit.BackupsPath);
+        var encryption = options.CreateArchiveEncryption();
 
         if (!Directory.Exists(sourceDirectoryPath))
         {
@@ -48,7 +49,8 @@ public static class ApplicationBackup
 
                     return options.IncludeBackupsDirectory
                            || !PathUtilities.IsSubPathOf(fullFilePath, backupsDirectoryPath);
-                });
+                },
+                encryption: encryption);
         });
 
         return destinationFilePath;
@@ -69,6 +71,7 @@ public static class ApplicationBackup
         var sourceDirectoryPath = Path.GetFullPath(options.SourceDirectoryPath);
         var destinationFilePath = Path.GetFullPath(options.DestinationFilePath ?? CreateDefaultBackupPath());
         var backupsDirectoryPath = Path.GetFullPath(ApplicationKit.BackupsPath);
+        var encryption = options.CreateArchiveEncryption();
 
         if (!Directory.Exists(sourceDirectoryPath))
         {
@@ -104,7 +107,8 @@ public static class ApplicationBackup
                         return options.IncludeBackupsDirectory
                                || !PathUtilities.IsSubPathOf(fullFilePath, backupsDirectoryPath);
                     },
-                    cancellationToken: token).ConfigureAwait(false);
+                    cancellationToken: token,
+                    encryption: encryption).ConfigureAwait(false);
             },
             cancellationToken).ConfigureAwait(false);
 
@@ -118,6 +122,35 @@ public static class ApplicationBackup
     /// <param name="destinationDirectoryPath">The restore target directory. Defaults to <see cref="ApplicationKit.ProfilePath"/>.</param>
     /// <param name="overwrite">Whether existing files are overwritten.</param>
     public static void Restore(string backupFilePath, string? destinationDirectoryPath = null, bool overwrite = true)
+    {
+        RestoreCore(backupFilePath, default, destinationDirectoryPath, overwrite);
+    }
+
+#if NET11_0_OR_GREATER
+    /// <summary>
+    /// Restores a password-protected zip backup into the configured application profile directory.
+    /// </summary>
+    /// <param name="backupFilePath">The backup zip file path.</param>
+    /// <param name="password">The password the backup was created with. Unencrypted entries are restored as well.</param>
+    /// <param name="destinationDirectoryPath">The restore target directory. Defaults to <see cref="ApplicationKit.ProfilePath"/>.</param>
+    /// <param name="overwrite">Whether existing files are overwritten.</param>
+    /// <exception cref="InvalidDataException">The password does not match an encrypted entry.</exception>
+    /// <remarks>Available on .NET 11 or later.</remarks>
+    public static void Restore(
+        string backupFilePath,
+        ReadOnlyMemory<char> password,
+        string? destinationDirectoryPath = null,
+        bool overwrite = true)
+    {
+        RestoreCore(backupFilePath, password, destinationDirectoryPath, overwrite);
+    }
+#endif
+
+    private static void RestoreCore(
+        string backupFilePath,
+        ReadOnlyMemory<char> password,
+        string? destinationDirectoryPath,
+        bool overwrite)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(backupFilePath);
 
@@ -147,7 +180,11 @@ public static class ApplicationBackup
                 Directory.CreateDirectory(directoryPath);
             }
 
+#if NET11_0_OR_GREATER
+            using var entryStream = password.IsEmpty ? entry.Open() : entry.Open(password.Span);
+#else
             using var entryStream = entry.Open();
+#endif
             SafeFile.Write(destinationPath, entryStream.CopyTo);
         }
     }
@@ -160,11 +197,44 @@ public static class ApplicationBackup
     /// <param name="overwrite">Whether existing files are overwritten.</param>
     /// <param name="cancellationToken">A token that can cancel the restore before the current destination file is replaced.</param>
     /// <returns>A task that represents the asynchronous restore operation.</returns>
-    public static async Task RestoreAsync(
+    public static Task RestoreAsync(
         string backupFilePath,
         string? destinationDirectoryPath = null,
         bool overwrite = true,
         CancellationToken cancellationToken = default)
+    {
+        return RestoreCoreAsync(backupFilePath, default, destinationDirectoryPath, overwrite, cancellationToken);
+    }
+
+#if NET11_0_OR_GREATER
+    /// <summary>
+    /// Restores a password-protected zip backup into the configured application profile directory asynchronously.
+    /// </summary>
+    /// <param name="backupFilePath">The backup zip file path.</param>
+    /// <param name="password">The password the backup was created with. Unencrypted entries are restored as well.</param>
+    /// <param name="destinationDirectoryPath">The restore target directory. Defaults to <see cref="ApplicationKit.ProfilePath"/>.</param>
+    /// <param name="overwrite">Whether existing files are overwritten.</param>
+    /// <param name="cancellationToken">A token that can cancel the restore before the current destination file is replaced.</param>
+    /// <returns>A task that represents the asynchronous restore operation.</returns>
+    /// <exception cref="InvalidDataException">The password does not match an encrypted entry.</exception>
+    /// <remarks>Available on .NET 11 or later.</remarks>
+    public static Task RestoreAsync(
+        string backupFilePath,
+        ReadOnlyMemory<char> password,
+        string? destinationDirectoryPath = null,
+        bool overwrite = true,
+        CancellationToken cancellationToken = default)
+    {
+        return RestoreCoreAsync(backupFilePath, password, destinationDirectoryPath, overwrite, cancellationToken);
+    }
+#endif
+
+    private static async Task RestoreCoreAsync(
+        string backupFilePath,
+        ReadOnlyMemory<char> password,
+        string? destinationDirectoryPath,
+        bool overwrite,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(backupFilePath);
 
@@ -199,7 +269,11 @@ public static class ApplicationBackup
                 Directory.CreateDirectory(directoryPath);
             }
 
-#if NET10_0_OR_GREATER
+#if NET11_0_OR_GREATER
+            await using var entryStream = password.IsEmpty
+                ? await entry.OpenAsync(cancellationToken)
+                : await entry.OpenAsync(password.Span, cancellationToken);
+#elif NET10_0_OR_GREATER
             await using var entryStream = await entry.OpenAsync(cancellationToken);
 #else
             using var entryStream = entry.Open();
@@ -219,12 +293,14 @@ public static class ApplicationBackup
     /// <param name="directoryPath">The directory path to add to the archive.</param>
     /// <param name="includeFile">An optional function to filter which files to include.</param>
     /// <param name="entryPrefix">An optional prefix to add to each entry in the archive.</param>
+    /// <param name="encryption">How entries are encrypted; the default creates unencrypted entries.</param>
     internal static void AddDirectoryToArchive(
         ZipArchive archive,
         string rootDirectoryPath,
         string directoryPath,
         Func<string, bool>? includeFile = null,
-        string? entryPrefix = null)
+        string? entryPrefix = null,
+        ArchiveEncryption encryption = default)
     {
         if (!Directory.Exists(directoryPath)) return;
 
@@ -239,7 +315,7 @@ public static class ApplicationBackup
             var entryName = string.IsNullOrWhiteSpace(entryPrefix)
                 ? relativePath
                 : Path.Combine(entryPrefix, relativePath);
-            archive.CreateEntryFromFile(filePath, PathUtilities.NormalizeArchiveEntryName(entryName),
+            encryption.CreateEntryFromFile(archive, filePath, PathUtilities.NormalizeArchiveEntryName(entryName),
                 CompressionLevel.Optimal);
         }
     }
@@ -250,7 +326,8 @@ public static class ApplicationBackup
         string directoryPath,
         Func<string, bool>? includeFile = null,
         string? entryPrefix = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ArchiveEncryption encryption = default)
     {
         if (!Directory.Exists(directoryPath)) return;
 
@@ -270,25 +347,33 @@ public static class ApplicationBackup
                 archive,
                 filePath,
                 PathUtilities.NormalizeArchiveEntryName(entryName),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                encryption).ConfigureAwait(false);
         }
     }
 
     /// <summary>
     /// Adds a single file to a zip archive entry by streaming its contents, which is more efficient for large files than using ZipArchive.CreateEntryFromFile. The entry name is normalized to use forward slashes.
     /// </summary>
+    /// <remarks>
+    /// The file is opened with <see cref="FileShare.ReadWrite"/> so files that are still being written, such as active
+    /// logs, can be archived. The entry keeps the file's last write time, like <c>CreateEntryFromFile</c>.
+    /// </remarks>
     /// <param name="archive">The zip archive to add the file to.</param>
     /// <param name="filePath">The path of the file to add.</param>
     /// <param name="entryName">The name of the entry in the zip archive.</param>
     /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
+    /// <param name="encryption">How the entry is encrypted; the default creates an unencrypted entry.</param>
     /// <returns>A task that represents the asynchronous operation.</returns>
     internal static async Task AddFileToArchiveAsync(
         ZipArchive archive,
         string filePath,
         string entryName,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ArchiveEncryption encryption = default)
     {
-        var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+        var entry = encryption.CreateEntry(archive, entryName, CompressionLevel.Optimal);
+        entry.LastWriteTime = GetArchiveEntryTimestamp(filePath);
 #if NET10_0_OR_GREATER
         await using var entryStream = await entry.OpenAsync(cancellationToken);
 #else
@@ -302,6 +387,21 @@ public static class ApplicationBackup
             4096,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
         await fileStream.CopyToAsync(entryStream, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Gets a file's last write time clamped to the range a zip entry can store (1980-01-01 to 2107-12-31).
+    /// </summary>
+    private static DateTimeOffset GetArchiveEntryTimestamp(string filePath)
+    {
+        var minimum = new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Local);
+        var maximum = new DateTime(2107, 12, 31, 23, 59, 58, DateTimeKind.Local);
+        var lastWriteTime = File.GetLastWriteTime(filePath);
+
+        if (lastWriteTime < minimum) lastWriteTime = minimum;
+        if (lastWriteTime > maximum) lastWriteTime = maximum;
+
+        return new DateTimeOffset(lastWriteTime);
     }
 
     /// <summary>

@@ -101,6 +101,19 @@ internal static class Utilities
         ProcessStartInfo startInfo
     )
     {
+#if NET11_0_OR_GREATER
+        // These are direct tool invocations with no intermediate shell, so the BCL helper's child-only kill on
+        // timeout is sufficient.
+        try
+        {
+            var output = Process.RunAndCaptureText(startInfo, BoundedProcessTimeout);
+            return (output.ExitStatus.ExitCode, output.StandardOutput);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+#else
         using var process = Process.Start(startInfo);
         if (process is null)
             return null;
@@ -108,7 +121,7 @@ internal static class Utilities
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         var completion = Task.WhenAll(output, error, process.WaitForExitAsync());
-        if (!completion.Wait(TimeSpan.FromSeconds(5)))
+        if (!completion.Wait(BoundedProcessTimeout))
         {
             if (!process.HasExited)
                 process.Kill(entireProcessTree: true);
@@ -116,5 +129,8 @@ internal static class Utilities
         }
 
         return (process.ExitCode, output.Result);
+#endif
     }
+
+    private static readonly TimeSpan BoundedProcessTimeout = TimeSpan.FromSeconds(5);
 }

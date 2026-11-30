@@ -1551,6 +1551,28 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
             cancellationToken);
     }
 
+    /// <summary>
+    /// Starts an install or relaunch helper that must keep running after this process exits.
+    /// </summary>
+    /// <param name="startInfo">The helper start information.</param>
+    /// <returns>Zero when the helper started; otherwise, a non-zero code from <see cref="ProcessHelper.StartProcess(ProcessStartInfo, bool, int)"/>.</returns>
+    /// <remarks>
+    /// On .NET 11 or later on Linux and macOS, the helper is started as the leader of a new session with its standard
+    /// streams on the null device, so closing the launching terminal or pressing Ctrl+C there cannot interrupt an
+    /// install halfway. Windows is left unchanged so batch helpers keep their console window.
+    /// </remarks>
+    internal static int StartUpdateHelperProcess(ProcessStartInfo startInfo)
+    {
+#if NET11_0_OR_GREATER
+        if (!OperatingSystem.IsWindows() && !startInfo.UseShellExecute)
+        {
+            startInfo.StartDetached = true;
+        }
+#endif
+
+        return ProcessHelper.StartProcess(startInfo);
+    }
+
     internal static ApplicationPackagingType? GetPackagingTypeForFile(
         string filePath,
         OSPlatform? targetPlatform = null)
@@ -2566,7 +2588,7 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
 
                             var startInfo = ProcessHelper.CreateShellScriptProcessStartInfo(upgradeScriptFilePath);
                             startInfo.WorkingDirectory = tmpPath;
-                            var result = ProcessHelper.StartProcess(startInfo);
+                            var result = StartUpdateHelperProcess(startInfo);
 
                             if (result != 0)
                             {
@@ -2724,7 +2746,7 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
                             // Execute the script
                             var startInfo = ProcessHelper.CreateShellScriptProcessStartInfo(upgradeScriptFilePath);
                             startInfo.WorkingDirectory = tmpPath;
-                            var result = ProcessHelper.StartProcess(startInfo);
+                            var result = StartUpdateHelperProcess(startInfo);
 
                             if (result != 0)
                             {
@@ -2825,7 +2847,7 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
 
                         var startInfo = ProcessHelper.CreateShellScriptProcessStartInfo(upgradeScriptFilePath);
                         startInfo.WorkingDirectory = tmpPath;
-                        var result = ProcessHelper.StartProcess(startInfo);
+                        var result = StartUpdateHelperProcess(startInfo);
 
                         if (result != 0)
                         {
@@ -2924,7 +2946,7 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
                                 Environment.ProcessId,
                                 appBundlePath,
                                 runArguments);
-                            if (ProcessHelper.StartProcess(relaunchStartInfo) != 0)
+                            if (StartUpdateHelperProcess(relaunchStartInfo) != 0)
                             {
                                 throw new IOException("The macOS application relaunch helper could not be started.");
                             }
@@ -3219,7 +3241,7 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
 
                         var startInfo = ProcessHelper.CreateShellScriptProcessStartInfo(upgradeScriptFilePath);
                         startInfo.WorkingDirectory = tmpPath;
-                        var result = ProcessHelper.StartProcess(startInfo);
+                        var result = StartUpdateHelperProcess(startInfo);
 
                         if (result != 0)
                         {
@@ -3309,7 +3331,7 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
 
                         var startInfo = ProcessHelper.CreateShellScriptProcessStartInfo(upgradeScriptFilePath);
                         startInfo.WorkingDirectory = tmpPath;
-                        var result = ProcessHelper.StartProcess(startInfo);
+                        var result = StartUpdateHelperProcess(startInfo);
 
                         if (result != 0)
                         {

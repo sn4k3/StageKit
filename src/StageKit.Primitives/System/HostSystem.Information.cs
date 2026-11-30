@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
@@ -441,6 +442,23 @@ public static partial class HostSystem
 
     private static string? GetBoundedProcessOutput(string executable, IEnumerable<string> arguments)
     {
+#if NET11_0_OR_GREATER
+        // Direct tool invocations with no intermediate shell, so the BCL helper's child-only kill on timeout is
+        // sufficient, and no thread blocks on an asynchronous wait.
+        try
+        {
+            var startInfo = ProcessHelper.CreateProcessStartInfo(executable, arguments);
+            ProcessHelper.ConfigureOutputCapture(startInfo);
+            var result = Process.RunAndCaptureText(startInfo, HardwareQueryTimeout);
+            return result.ExitStatus.ExitCode == 0 ? result.StandardOutput.Trim() : null;
+        }
+        catch (Exception exception) when (exception is TimeoutException or Win32Exception or InvalidOperationException)
+        {
+            // Timed out, or the tool is missing or cannot be started on this system.
+            Debug.WriteLine(exception);
+            return null;
+        }
+#else
         using var cancellationSource = new CancellationTokenSource(HardwareQueryTimeout);
         try
         {
@@ -454,6 +472,7 @@ public static partial class HostSystem
         {
             return null;
         }
+#endif
     }
 
     private static string? GetLinuxProcessorName()

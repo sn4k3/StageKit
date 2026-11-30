@@ -271,15 +271,23 @@ public partial class StageKitBuild
         startInfo.ArgumentList.Add($"-getProperty:{string.Join(',', propertyNames)}");
         startInfo.ArgumentList.Add("-nologo");
 
+#if NET11_0_OR_GREATER
+        var result = Process.RunAndCaptureText(startInfo);
+        var exitCode = result.ExitStatus.ExitCode;
+        var output = result.StandardOutput;
+        var error = result.StandardError;
+#else
         using var process = Process.Start(startInfo) ??
                             throw new InvalidOperationException("Failed to start dotnet msbuild.");
         var standardOutput = process.StandardOutput.ReadToEndAsync();
         var standardError = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
 
+        var exitCode = process.ExitCode;
         var output = standardOutput.GetAwaiter().GetResult();
         var error = standardError.GetAwaiter().GetResult();
-        if (process.ExitCode != 0)
+#endif
+        if (exitCode != 0)
             throw new InvalidOperationException(
                 $"dotnet msbuild could not evaluate '{project.Path}'.{Environment.NewLine}{error.Trim()}");
 

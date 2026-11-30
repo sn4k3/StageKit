@@ -445,6 +445,9 @@ public sealed class PrimitivesTests
         Assert.Equal("standard", output.StandardOutput.Trim());
         Assert.Equal("error", output.StandardError.Trim());
         Assert.False(output.Succeeded);
+        Assert.True(output.ProcessId > 0);
+        Assert.False(output.Canceled);
+        Assert.Null(output.Signal);
     }
 
     [Fact]
@@ -462,6 +465,9 @@ public sealed class PrimitivesTests
         Assert.Equal("standard", output.StandardOutput.Trim());
         Assert.Equal("error", output.StandardError.Trim());
         Assert.False(output.Succeeded);
+        Assert.True(output.ProcessId > 0);
+        Assert.False(output.Canceled);
+        Assert.Null(output.Signal);
     }
 
     [Fact]

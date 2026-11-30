@@ -21,10 +21,11 @@ public static class SupportBundleExporter
         options ??= new SupportBundleOptions();
 
         var destinationFilePath = Path.GetFullPath(options.DestinationFilePath ?? CreateDefaultBundlePath());
+        var encryption = options.CreateArchiveEncryption();
         SafeFile.Write(destinationFilePath, stream =>
         {
             using var archive = new ZipArchive(stream, ZipArchiveMode.Create, true);
-            AddManifest(archive, options);
+            AddManifest(archive, options, encryption);
             var includeFile = CreateBundleFileFilter(destinationFilePath, options.IncludeCrashReports);
 
             if (options.IncludeConfigs)
@@ -34,7 +35,8 @@ public static class SupportBundleExporter
                     ApplicationKit.ConfigsPath,
                     ApplicationKit.ConfigsPath,
                     includeFile,
-                    "configs");
+                    "configs",
+                    encryption);
             }
 
             if (options.IncludeLogs)
@@ -44,19 +46,25 @@ public static class SupportBundleExporter
                     ApplicationKit.LogsPath,
                     ApplicationKit.LogsPath,
                     includeFile,
-                    "logs");
+                    "logs",
+                    encryption);
             }
             else if (options.IncludeCrashReports)
             {
                 AddFileIfExists(
                     archive,
                     Path.Combine(ApplicationKit.LogsPath, CrashReportsFile.CrashReportsFileName),
-                    $"crash-reports/{CrashReportsFile.CrashReportsFileName}");
+                    $"crash-reports/{CrashReportsFile.CrashReportsFileName}",
+                    encryption);
             }
 
             foreach (var additionalFilePath in options.AdditionalFilePaths)
             {
-                AddFileIfExists(archive, additionalFilePath, $"additional/{Path.GetFileName(additionalFilePath)}");
+                AddFileIfExists(
+                    archive,
+                    additionalFilePath,
+                    $"additional/{Path.GetFileName(additionalFilePath)}",
+                    encryption);
             }
         });
 
@@ -76,6 +84,7 @@ public static class SupportBundleExporter
         options ??= new SupportBundleOptions();
 
         var destinationFilePath = Path.GetFullPath(options.DestinationFilePath ?? CreateDefaultBundlePath());
+        var encryption = options.CreateArchiveEncryption();
         await SafeFile.WriteAsync(
             destinationFilePath,
             async (stream, token) =>
@@ -85,7 +94,7 @@ public static class SupportBundleExporter
 #else
                 using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
 #endif
-                await AddManifestAsync(archive, options, token).ConfigureAwait(false);
+                await AddManifestAsync(archive, options, encryption, token).ConfigureAwait(false);
                 var includeFile = CreateBundleFileFilter(destinationFilePath, options.IncludeCrashReports);
 
                 if (options.IncludeConfigs)
@@ -96,7 +105,8 @@ public static class SupportBundleExporter
                         ApplicationKit.ConfigsPath,
                         includeFile,
                         "configs",
-                        token).ConfigureAwait(false);
+                        token,
+                        encryption).ConfigureAwait(false);
                 }
 
                 if (options.IncludeLogs)
@@ -107,7 +117,8 @@ public static class SupportBundleExporter
                         ApplicationKit.LogsPath,
                         includeFile,
                         "logs",
-                        token).ConfigureAwait(false);
+                        token,
+                        encryption).ConfigureAwait(false);
                 }
                 else if (options.IncludeCrashReports)
                 {
@@ -115,6 +126,7 @@ public static class SupportBundleExporter
                         archive,
                         Path.Combine(ApplicationKit.LogsPath, CrashReportsFile.CrashReportsFileName),
                         $"crash-reports/{CrashReportsFile.CrashReportsFileName}",
+                        encryption,
                         token).ConfigureAwait(false);
                 }
 
@@ -125,6 +137,7 @@ public static class SupportBundleExporter
                         archive,
                         additionalFilePath,
                         $"additional/{Path.GetFileName(additionalFilePath)}",
+                        encryption,
                         token).ConfigureAwait(false);
                 }
             },
@@ -136,11 +149,12 @@ public static class SupportBundleExporter
     /// <summary>
     /// Adds a manifest entry to the support bundle archive containing metadata about the application and export options.
     /// </summary>
-    /// <param name="archive"></param>
-    /// <param name="options"></param>
-    private static void AddManifest(ZipArchive archive, SupportBundleOptions options)
+    /// <param name="archive">The ZIP archive to which the manifest file will be added.</param>
+    /// <param name="options">The options used to generate the contents of the manifest file.</param>
+    /// <param name="encryption">How the manifest entry is encrypted.</param>
+    private static void AddManifest(ZipArchive archive, SupportBundleOptions options, ArchiveEncryption encryption)
     {
-        var entry = archive.CreateEntry("manifest.json", CompressionLevel.Optimal);
+        var entry = encryption.CreateEntry(archive, "manifest.json", CompressionLevel.Optimal);
         using var entryStream = entry.Open();
         JsonSerializer.Serialize(entryStream, CreateManifest(options), ApplicationKit.JsonSerializerOptions);
     }
@@ -153,14 +167,16 @@ public static class SupportBundleExporter
     /// operation is canceled via the cancellation token, the manifest may not be added.</remarks>
     /// <param name="archive">The ZIP archive to which the manifest file will be added. Must not be null.</param>
     /// <param name="options">The options used to generate the contents of the manifest file. Must not be null.</param>
+    /// <param name="encryption">How the manifest entry is encrypted.</param>
     /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
     /// <returns>A task that represents the asynchronous operation.</returns>
     private static async Task AddManifestAsync(
         ZipArchive archive,
         SupportBundleOptions options,
+        ArchiveEncryption encryption,
         CancellationToken cancellationToken)
     {
-        var entry = archive.CreateEntry("manifest.json", CompressionLevel.Optimal);
+        var entry = encryption.CreateEntry(archive, "manifest.json", CompressionLevel.Optimal);
 #if NET10_0_OR_GREATER
         await using var entryStream = await entry.OpenAsync(cancellationToken);
 #else
@@ -214,11 +230,17 @@ public static class SupportBundleExporter
     /// <param name="archive">The zip archive to which the file will be added as a new entry.</param>
     /// <param name="filePath">The full path of the file to add to the archive. The file is only added if it exists.</param>
     /// <param name="entryName">The name to use for the new entry within the archive.</param>
-    private static void AddFileIfExists(ZipArchive archive, string filePath, string entryName)
+    /// <param name="encryption">How the entry is encrypted.</param>
+    private static void AddFileIfExists(
+        ZipArchive archive,
+        string filePath,
+        string entryName,
+        ArchiveEncryption encryption)
     {
         if (!File.Exists(filePath)) return;
 
-        archive.CreateEntryFromFile(
+        encryption.CreateEntryFromFile(
+            archive,
             filePath,
             ApplicationBackup.NormalizeEntryName(entryName),
             CompressionLevel.Optimal);
@@ -230,6 +252,7 @@ public static class SupportBundleExporter
     /// <param name="archive">The zip archive to which the file will be added.</param>
     /// <param name="filePath">The full path of the file to add to the archive. The file is only added if it exists.</param>
     /// <param name="entryName">The name to use for the file entry within the archive.</param>
+    /// <param name="encryption">How the entry is encrypted.</param>
     /// <param name="cancellationToken">A cancellation token that can be used to cancel the asynchronous operation.</param>
     /// <returns>A task that represents the asynchronous operation. The task completes when the file has been added to the
     /// archive, or immediately if the file does not exist.</returns>
@@ -237,6 +260,7 @@ public static class SupportBundleExporter
         ZipArchive archive,
         string filePath,
         string entryName,
+        ArchiveEncryption encryption,
         CancellationToken cancellationToken)
     {
         if (!File.Exists(filePath)) return;
@@ -245,7 +269,8 @@ public static class SupportBundleExporter
             archive,
             filePath,
             ApplicationBackup.NormalizeEntryName(entryName),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            encryption).ConfigureAwait(false);
     }
 
     private static Func<string, bool> CreateBundleFileFilter(string destinationFilePath, bool includeCrashReports)

@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace StageKit.Primitives.System;
@@ -31,8 +32,9 @@ public static partial class HostSystem
     /// <returns>An <see cref="IDisposable"/> token that restores the normal system power state when disposed.</returns>
     /// <remarks>
     /// On Windows, a dedicated thread holds the combined execution state flags until all requesting tokens are disposed.
-    /// On macOS, runs a background <c>caffeinate</c> process until disposed.
-    /// On Linux, invokes <c>systemd-inhibit</c> if available.
+    /// On macOS, runs a background <c>caffeinate</c> process until disposed or until this process exits.
+    /// On Linux, invokes <c>systemd-inhibit</c> if available; on .NET 11 or later it is also terminated when this
+    /// process exits, so a crash cannot keep the system awake.
     /// </remarks>
     public static IDisposable PreventSleep(bool keepDisplayOn = false)
     {
@@ -53,12 +55,16 @@ public static partial class HostSystem
         {
             try
             {
-                var args = keepDisplayOn ? "-d -i" : "-i";
-                var startInfo = new ProcessStartInfo("/usr/bin/caffeinate", args)
+                var startInfo = new ProcessStartInfo("/usr/bin/caffeinate")
                 {
                     CreateNoWindow = true,
                     UseShellExecute = false
                 };
+                if (keepDisplayOn) startInfo.ArgumentList.Add("-d");
+                startInfo.ArgumentList.Add("-i");
+                // -w makes caffeinate exit with this process, so a crash cannot leave the system awake indefinitely.
+                startInfo.ArgumentList.Add("-w");
+                startInfo.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
                 var process = Process.Start(startInfo);
                 return new SleepPreventionToken(process);
             }
@@ -77,7 +83,12 @@ public static partial class HostSystem
                     $"--what={what} --why=\"StageKit task in progress\" sleep infinity")
                 {
                     CreateNoWindow = true,
-                    UseShellExecute = false
+                    UseShellExecute = false,
+#if NET11_0_OR_GREATER
+                    // The OS terminates systemd-inhibit when this process exits, even on a crash, which releases the
+                    // inhibitor lock. Earlier frameworks release it only when the token is disposed.
+                    KillOnParentExit = true
+#endif
                 };
                 var process = Process.Start(startInfo);
                 return new SleepPreventionToken(process);
@@ -402,7 +413,19 @@ public static partial class HostSystem
                 try
                 {
                     if (!_process.HasExited)
+                    {
+#if NET11_0_OR_GREATER
+                        // Ask the helper to exit gracefully first; force it only if it does not stop promptly.
+                        var terminated = (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) &&
+                                         _process.Signal(PosixSignal.SIGTERM) &&
+                                         _process.WaitForExit(500);
+                        if (!terminated)
+                            _process.Kill();
+#else
                         _process.Kill();
+#endif
+                    }
+
                     _process.Dispose();
                 }
                 catch

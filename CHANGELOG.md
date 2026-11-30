@@ -1,3 +1,24 @@
+# v0.5.1 (29/11/2026)
+
+- Use the .NET 11 process APIs in `ProcessHelper` on net11.0 (`Process.StartAndForget`, `WaitForExitStatus`,
+  `TryWaitForExitStatus`, `RunAndCaptureText`, `ReadAllTextAsync`); return values, timeout, and process-tree
+  cancellation behavior are unchanged
+- Add `ProcessOutput.ProcessId`, `ProcessOutput.Canceled`, and `ProcessOutput.Signal`, mirroring the .NET 11
+  `ProcessTextOutput` data on every target framework (`Signal` is reported on net11.0 only), plus a full constructor
+  and, on net11.0, a constructor from `ProcessTextOutput`
+- Add password-protected backups and support bundles on net11.0: `ApplicationBackupOptions.Password` /
+  `EncryptionMethod`, `SupportBundleOptions.Password` / `EncryptionMethod` (AES-256 by default), and
+  `ApplicationBackup.Restore`/`RestoreAsync` overloads that take a password
+- Fix `HostSystem.PreventSleep` leaving the system awake after a crash: macOS `caffeinate` now exits with the app on
+  every target, and Linux `systemd-inhibit` is terminated with the app on net11.0; disposing the token now asks the
+  helper to exit gracefully before force-killing it on net11.0
+- Fix async backups and support bundles stamping every entry with the archive time instead of the file's last write
+  time
+- Start Updatum install and relaunch helpers detached from the terminal session on Linux and macOS (net11.0), so closing
+  the launching terminal or pressing Ctrl+C cannot interrupt an install halfway
+- Use `Process.RunAndCaptureText` for bounded tool queries in `EntryApplication` packaging detection and `HostSystem`
+  hardware/theme/power queries on net11.0 instead of blocking on asynchronous waits
+
 # v0.5.0 (15/11/2026)
 
 - Add .NET 11 support
