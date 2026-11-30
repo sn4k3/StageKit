@@ -59,8 +59,7 @@
 
     <!-- ContinuousIntegrationBuild -->
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'"
-      >true
-        </ContinuousIntegrationBuild>
+      >true</ContinuousIntegrationBuild>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
