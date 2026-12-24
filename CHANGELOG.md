@@ -1,3 +1,9 @@
+# v0.5.2 (24/12/2026)
+
+- Fix Windows installers losing files on downgrades, or on upgrades when an installed file has a higher version than the   new one, such as `System.IO.Compression.Native.dll` from .NET 6; existing installer projects need `<Property Id="REINSTALLMODE" Value="amus"/>` added to their `Package.wxs`
+- Pin `YamlDotNet` to 18.1.2 in StageKit.Fallout, replacing the vulnerable 16.3.0 that Fallout depends on
+  (GHSA-r5w3-c3gf-w53h)
+
 # v0.5.1 (29/11/2026)
 
 - Use the .NET 11 process APIs in `ProcessHelper` on net11.0 (`Process.StartAndForget`, `WaitForExitStatus`,

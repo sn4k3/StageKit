@@ -10,11 +10,14 @@
   <ItemGroup>
     <PackageReference
       Include="Microsoft.SourceLink.GitHub"
-      Version="11.0.100"
+      Version="11.0.101"
       PrivateAssets="All"
     />
-    <PackageReference Include="Fallout.Common" Version="10.5.0" />
-    <PackageReference Include="Fallout.Utilities" Version="10.5.0" />
+    <PackageReference Include="Fallout.Common" Version="10.5.1" />
+    <PackageReference Include="Fallout.Utilities" Version="10.5.1" />
+    <!-- Transitive dependency of Fallout, pinned because versions below 18.1.2 are vulnerable (GHSA-r5w3-c3gf-w53h).
+         Remove once Fallout references a patched version. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup>

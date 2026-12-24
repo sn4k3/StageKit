@@ -49,7 +49,7 @@ public sealed class WixInstallerProjectTests
                 "<IntermediateOutputPath>$(ArtifactsPath)\\obj\\$(MSBuildProjectName)\\$(Configuration)\\$(OutputName)\\</IntermediateOutputPath>",
                 project, StringComparison.Ordinal);
             Assert.Contains("<TargetFrameworks></TargetFrameworks>", project, StringComparison.Ordinal);
-            Assert.Contains("<SuppressIces>$(SuppressIces);ICE57;ICE61</SuppressIces>", project,
+            Assert.Contains("<SuppressIces>$(SuppressIces);ICE40;ICE57;ICE61</SuppressIces>", project,
                 StringComparison.Ordinal);
             Assert.Contains("<InstallerScope Condition=\"'$(InstallerScope)' == ''\">perMachineOrUser</InstallerScope>",
                 project, StringComparison.Ordinal);
@@ -98,6 +98,7 @@ public sealed class WixInstallerProjectTests
             Assert.DoesNotContain("Event=\"SetTargetPath\" Value=\"[INSTALLFOLDER]\"", package,
                 StringComparison.Ordinal);
             Assert.Contains("<MajorUpgrade AllowDowngrades=\"yes\"/>", package, StringComparison.Ordinal);
+            Assert.Contains("<Property Id=\"REINSTALLMODE\" Value=\"amus\"/>", package, StringComparison.Ordinal);
             Assert.Contains("<util:QueryNativeMachine/>", package, StringComparison.Ordinal);
             Assert.Contains(
                 "Installed OR WIX_UPGRADE_DETECTED OR (\"$(sys.BUILDARCH)\" ~= \"x64\" IMP WIX_NATIVE_MACHINE = 34404)",

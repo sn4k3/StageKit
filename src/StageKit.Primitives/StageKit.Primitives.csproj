@@ -10,7 +10,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="All">
       <Version Condition="'$(TargetFramework)' == 'net8.0'">10.0.403</Version>
-      <Version Condition="'$(TargetFramework)' != 'net8.0'">11.0.100</Version>
+      <Version Condition="'$(TargetFramework)' != 'net8.0'">11.0.101</Version>
     </PackageReference>
   </ItemGroup>
 

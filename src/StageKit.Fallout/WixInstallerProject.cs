@@ -319,8 +319,9 @@ internal static class WixInstallerProject
                 <OutputType>Package</OutputType>
                 <AcceptEula>wix7</AcceptEula>
                 <!-- ICE57 cannot model HKMU and context-resolved shell folders in a dual-purpose package.
-                     ICE61 requires an upper version bound, which intentionally conflicts with allowed downgrades. -->
-                <SuppressIces>$(SuppressIces);ICE57;ICE61</SuppressIces>
+                     ICE61 requires an upper version bound, which intentionally conflicts with allowed downgrades.
+                     ICE40 warns that REINSTALLMODE is set, which is intentional; see Package.wxs. -->
+                <SuppressIces>$(SuppressIces);ICE40;ICE57;ICE61</SuppressIces>
                 <!-- Keep the MSI in the output root while resolving English UI strings. -->
                 <Cultures>neutral,en-US</Cultures>
                 <InstallerPlatform>$(Platform)</InstallerPlatform>
@@ -532,6 +533,11 @@ internal static class WixInstallerProject
                      RemoveExistingProducts before InstallInitialize, so the previous version is removed
                      outside this installation's rollback transaction. -->
                 <MajorUpgrade AllowDowngrades="yes"/>
+                <!-- Always install every file regardless of its version. By default, a file older than the installed one
+                     is skipped and then deleted along with the previous version, leaving it missing. This affects
+                     downgrades and wrongly versioned files, such as System.IO.Compression.Native.dll, which .NET 6
+                     shipped as v42.42.42.42. -->
+                <Property Id="REINSTALLMODE" Value="amus"/>
                 <SummaryInformation Description="$(var.Description)"
                                     Keywords="$(var.Keywords)"
                                     Comments="$(var.Copyright)"/>
