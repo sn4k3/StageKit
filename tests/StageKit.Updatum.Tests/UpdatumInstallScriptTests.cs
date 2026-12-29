@@ -20,6 +20,49 @@ public sealed class UpdatumInstallScriptTests
         Assert.Contains("if errorlevel 1", script);
     }
 
+    [Theory]
+    [InlineData("skprobe-short")]
+    [InlineData("skprobe-with-a-long-name")]
+    public async Task WriteUnixKillByNameFunction_StopsOnlyTheNamedExecutable(string executableName)
+    {
+        // Linux only: a copied macOS system binary may be refused by code-signing checks.
+        if (!OperatingSystem.IsLinux()) return;
+
+        var directory = Directory.CreateTempSubdirectory("updatum-kill-").FullName;
+        Process? target = null;
+        Process? other = null;
+        try
+        {
+            var targetPath = Path.Combine(directory, executableName);
+            var otherPath = Path.Combine(directory, executableName + "-other");
+            File.Copy("/bin/sleep", targetPath);
+            File.Copy("/bin/sleep", otherPath);
+            target = Process.Start(targetPath, "60");
+            other = Process.Start(otherPath, "60");
+
+            await using var writer = new StringWriter { NewLine = "\n" };
+            UpdatumInstallScript.WriteUnixKillByNameFunction(writer);
+            writer.WriteLine($"{UpdatumInstallScript.KillByNameFunction} TERM \"$1\"");
+            using var script = Process.Start("bash", ["-c", writer.ToString(), "kill-test", executableName]);
+            await script.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+            Assert.True(target.WaitForExit(5000));
+            Assert.False(other.HasExited);
+        }
+        finally
+        {
+            foreach (var process in new[] { target, other })
+            {
+                if (process is null) continue;
+                if (!process.HasExited) process.Kill();
+                process.WaitForExit();
+                process.Dispose();
+            }
+
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public void WriteUnixFileReplacement_StagesBeforeBackup_AndIncludesRollback()
     {

@@ -459,7 +459,7 @@ participate.
 Use `ApplicationInstanceGuard` when an app should allow only one primary process:
 
 ```csharp
-using var guard = ApplicationInstanceGuard.Acquire("MyCompany.MyApp");
+using var guard = ApplicationInstanceGuard.Acquire(@"Global\MyCompany.MyApp");
 
 if (guard.IsSecondary)
 {
@@ -468,6 +468,11 @@ if (guard.IsSecondary)
 
 RunApplication();
 ```
+
+Keep the `Global\` prefix, or use `AcquireGlobal()`: without it, every terminal session on Linux and macOS (and every
+login session on Windows) gets its own guard, so a second instance is not detected. Current .NET runtimes also limit
+named mutexes to the current user on Linux and macOS. `PrimaryProcess` can be `null` on a secondary instance when the
+primary process has just exited or has a different process name.
 
 The guard uses a named mutex, but disposal only closes its handle and may run on any thread. A still-owned mutex becomes
 abandoned, and the next `Acquire(...)` treats that state as primary. The guard does not forward activation arguments
@@ -495,7 +500,8 @@ JsonSerializer.Serialize(stream, model);
 // Dispose commits by default.
 ```
 
-Set `commitOnDispose: false` when the caller should explicitly choose whether to replace the destination:
+Dispose also commits when an exception leaves the `using` block early, which can replace a complete file with a partial
+one. Set `commitOnDispose: false` and commit after the last write to keep the destination unchanged on failure:
 
 ```csharp
 await using var stream = new SafeFileStream(path, commitOnDispose: false);

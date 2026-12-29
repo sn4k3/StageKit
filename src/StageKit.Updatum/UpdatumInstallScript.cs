@@ -40,6 +40,42 @@ internal static class UpdatumInstallScript
         writer.WriteLine($"echo {($"{assemblyName} v{currentVersion} -> {tag} updater script").QuoteBashAnsiCString()}");
     }
 
+    /// <summary>
+    /// The name of the Bash function written by <see cref="WriteUnixKillByNameFunction"/>.
+    /// </summary>
+    internal const string KillByNameFunction = "kill_by_name";
+
+    /// <summary>
+    /// Writes a Bash function that signals every process whose executable has the given name.
+    /// </summary>
+    /// <param name="writer">The script writer.</param>
+    /// <remarks>
+    /// Linux limits the process name that <c>pkill -x</c> matches to 15 characters, so longer names never match and are
+    /// compared with the executable path instead.
+    /// </remarks>
+    internal static void WriteUnixKillByNameFunction(TextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.WriteLine($"{KillByNameFunction}() {{");
+        writer.WriteLine("  local signal=\"$1\" name=\"$2\" pid path");
+        writer.WriteLine("  if [[ ${#name} -le 15 ]]; then");
+        writer.WriteLine("    pkill \"-$signal\" -x \"$name\"");
+        writer.WriteLine("  elif [[ -d /proc/self ]]; then");
+        writer.WriteLine("    for path in /proc/[0-9]*; do");
+        writer.WriteLine("      pid=\"${path##*/}\"");
+        writer.WriteLine("      path=\"$(readlink \"$path/exe\" 2>/dev/null)\" || continue");
+        writer.WriteLine("      path=\"${path% (deleted)}\"");
+        writer.WriteLine("      if [[ \"${path##*/}\" == \"$name\" ]]; then kill \"-$signal\" \"$pid\" 2>/dev/null; fi");
+        writer.WriteLine("    done");
+        writer.WriteLine("  else");
+        writer.WriteLine("    while read -r pid path; do");
+        writer.WriteLine("      if [[ \"${path##*/}\" == \"$name\" ]]; then kill \"-$signal\" \"$pid\" 2>/dev/null; fi");
+        writer.WriteLine("    done < <(ps -axo pid=,comm=)");
+        writer.WriteLine("  fi");
+        writer.WriteLine("}");
+    }
+
     internal static void WriteWindowsInstallerExecution(TextWriter writer)
     {
         writer.WriteLine("start \"\" /WAIT \"!FILEPATH!\" !INSTALLER_ARGUMENTS!");

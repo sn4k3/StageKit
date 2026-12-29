@@ -3,6 +3,12 @@ namespace StageKit.Primitives;
 /// <summary>
 /// Provides a writable stream that writes to a temporary file and atomically replaces the destination when committed.
 /// </summary>
+/// <remarks>
+/// With the default <c>commitOnDispose: true</c>, disposal commits whatever was written, even when an exception ends the
+/// <see langword="using"/> block early, so a partial file can replace a complete one. Pass
+/// <c>commitOnDispose: false</c> and call <see cref="Commit"/> or <see cref="CommitAsync"/> after the last write to keep
+/// the destination unchanged on failure.
+/// </remarks>
 public sealed class SafeFileStream : Stream
 {
     #region Members
@@ -35,13 +41,7 @@ public sealed class SafeFileStream : Stream
         DestinationPath = destinationPath;
         CommitOnDispose = commitOnDispose;
 
-        _stream = new FileStream(
-            TemporaryPath,
-            FileMode.CreateNew,
-            FileAccess.Write,
-            FileShare.None,
-            4096,
-            FileOptions.WriteThrough);
+        _stream = SafeFile.CreateTemporaryStream(TemporaryPath, destinationPath, FileOptions.WriteThrough);
     }
     #endregion
 

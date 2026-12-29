@@ -4,7 +4,21 @@
   (GHSA-r5w3-c3gf-w53h), and remove the explicit `YamlDotNet` pin from StageKit.Fallout
 - Use `Microsoft.Extensions.Logging.Abstractions` 10.0.16 for net8.0 in StageKit, because 11.x does not support net8.0
   and emits build warnings
-
+- Fix `ApplicationInstanceGuard.AcquireGlobal` and `AcquirePerUser` letting a second instance run from another terminal
+  session on Linux and macOS; `SuggestedInstanceNameGlobal` and `SuggestedInstanceNamePerUser` now start with `Global\`
+  on every platform
+- Fix `ApplicationInstanceGuard.IsSecondary` telling the compiler that `PrimaryProcess` is not null; it can be null, so
+  code that uses it without a check may now get a nullable warning
+- Fix synchronous backups and support bundles failing on Windows when a file, such as an active log, is open for writing
+- Keep the Unix file mode of files in backups and support bundles created with the async methods
+- Fix `SafeFile` and `SafeFileStream` resetting the Unix file mode of the file they replace, which could make a private
+  file readable by other users
+- Fix the crash report being lost when `UnhandledExceptions.HandleCrashReport` throws; the report is now saved as if the
+  handler had returned `false`
+- Fix Updatum and generated install scripts not closing running instances on Linux when the executable name is longer
+  than 15 characters
+- Fix Updatum not closing running instances on Windows when the executable was renamed
+- Document that `SafeFileStream` commits partial content when an exception leaves the `using` block, and how to avoid it
 # v0.5.2 (24/12/2026)
 
 - Fix Windows installers losing files on downgrades, or on upgrades when an installed file has a higher version than the

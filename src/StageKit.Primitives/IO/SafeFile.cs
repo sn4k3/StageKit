@@ -181,13 +181,7 @@ public static class SafeFile
         var tempPath = FormatTemporaryPathNameSanitized(filePath, out var fullPath, true);
         try
         {
-            using (var stream = new FileStream(
-                       tempPath,
-                       FileMode.CreateNew,
-                       FileAccess.Write,
-                       FileShare.None,
-                       4096,
-                       FileOptions.WriteThrough))
+            using (var stream = CreateTemporaryStream(tempPath, fullPath, FileOptions.WriteThrough))
             {
                 write(stream);
                 stream.Flush(flushToDisk: true);
@@ -230,12 +224,9 @@ public static class SafeFile
         var tempPath = FormatTemporaryPathNameSanitized(filePath, out var fullPath, true);
         try
         {
-            await using (var stream = new FileStream(
+            await using (var stream = CreateTemporaryStream(
                              tempPath,
-                             FileMode.CreateNew,
-                             FileAccess.Write,
-                             FileShare.None,
-                             4096,
+                             fullPath,
                              FileOptions.Asynchronous | FileOptions.WriteThrough))
             {
                 await write(stream, cancellationToken).ConfigureAwait(false);
@@ -259,5 +250,57 @@ public static class SafeFile
                 // Best effort cleanup only.
             }
         }
+    }
+
+    /// <summary>
+    /// Creates the temporary file that later replaces a destination, keeping the destination's Unix file mode.
+    /// </summary>
+    /// <param name="temporaryPath">The temporary file path to create.</param>
+    /// <param name="destinationPath">The destination that the temporary file will replace.</param>
+    /// <param name="options">The file options.</param>
+    /// <returns>A writable stream over the new temporary file.</returns>
+    /// <remarks>
+    /// The mode is applied at creation so that restricted content is never briefly readable by other users.
+    /// </remarks>
+    internal static FileStream CreateTemporaryStream(string temporaryPath, string destinationPath, FileOptions options)
+    {
+        var streamOptions = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            BufferSize = 4096,
+            Options = options
+        };
+
+        if (OperatingSystem.IsWindows() || !File.Exists(destinationPath))
+        {
+            return new FileStream(temporaryPath, streamOptions);
+        }
+
+        UnixFileMode destinationMode;
+        try
+        {
+            destinationMode = File.GetUnixFileMode(destinationPath);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // The destination was deleted after the check, so there is no mode to keep.
+            return new FileStream(temporaryPath, streamOptions);
+        }
+
+        streamOptions.UnixCreateMode = destinationMode;
+        var stream = new FileStream(temporaryPath, streamOptions);
+        try
+        {
+            // The umask may have removed bits at creation.
+            File.SetUnixFileMode(stream.SafeFileHandle, destinationMode);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Some file systems reject mode changes. The creation mode is never wider than the destination's.
+        }
+
+        return stream;
     }
 }

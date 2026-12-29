@@ -34,11 +34,11 @@ public sealed class ApplicationInstanceGuardTests
     }
 
     [Fact]
-    public void SuggestedInstanceNameGlobal_OnWindowsUsesGlobalNamespace()
+    public void SuggestedInstanceNames_UseGlobalNamespaceOnEveryPlatform()
     {
-        if (!OperatingSystem.IsWindows()) return;
-
+        // Without the prefix, each Linux and macOS terminal session gets its own mutex.
         Assert.StartsWith("Global\\", ApplicationInstanceGuard.SuggestedInstanceNameGlobal);
+        Assert.StartsWith("Global\\", ApplicationInstanceGuard.SuggestedInstanceNamePerUser);
     }
 
     private static string CreateInstanceName()

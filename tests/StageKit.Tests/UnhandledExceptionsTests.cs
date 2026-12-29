@@ -1,3 +1,4 @@
+using System.Reflection;
 using StageKit.Extensions;
 
 namespace StageKit.Tests;
@@ -8,6 +9,31 @@ public sealed class UnhandledExceptionsTests
     {
         public void Save() => calls.Add("save");
     }
+
+    [Fact]
+    public void TryHandleCrashReport_WhenHandlerThrows_ReportsAsNotHandled()
+    {
+        // The full path ends in Environment.Exit, so only the handler step can run in-process.
+        var method = typeof(UnhandledExceptions).GetMethod(
+            "TryHandleCrashReport", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+        var original = UnhandledExceptions.HandleCrashReport;
+        var report = new CrashReport(new InvalidOperationException("crash"), "test");
+
+        try
+        {
+            UnhandledExceptions.HandleCrashReport = _ => throw new InvalidOperationException("handler failed");
+            Assert.False(Assert.IsType<bool>(method.Invoke(null, [report])));
+
+            UnhandledExceptions.HandleCrashReport = _ => true;
+            Assert.True(Assert.IsType<bool>(method.Invoke(null, [report])));
+        }
+        finally
+        {
+            UnhandledExceptions.HandleCrashReport = original;
+        }
+    }
+
     [Fact]
     public void CanIgnoreException_WhenRegisteredBaseTypeMatches_ReturnsTrue()
     {

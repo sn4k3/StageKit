@@ -19,6 +19,76 @@ public sealed class ApplicationStorageUtilitiesTests
     }
 
     [Fact]
+    public async Task SafeFile_Replacement_PreservesUnixFileMode()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        const UnixFileMode privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        // Group write is normally removed by the umask, so it proves the mode is applied exactly.
+        const UnixFileMode sharedMode = privateMode | UnixFileMode.GroupRead | UnixFileMode.GroupWrite;
+        var path = Path.Combine(CreateTempDirectory(), "secret.txt");
+
+        foreach (var mode in new[] { privateMode, sharedMode })
+        {
+            await File.WriteAllTextAsync(path, "old", TestContext.Current.CancellationToken);
+            File.SetUnixFileMode(path, mode);
+
+            SafeFile.WriteAllText(path, "sync");
+            Assert.Equal(mode, File.GetUnixFileMode(path));
+
+            await SafeFile.WriteAllTextAsync(path, "async", cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(mode, File.GetUnixFileMode(path));
+
+            using (var stream = new SafeFileStream(path))
+            {
+                stream.WriteByte(1);
+            }
+
+            Assert.Equal(mode, File.GetUnixFileMode(path));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplicationBackup_Create_IncludesFilesOpenForWriting(bool useAsync)
+    {
+        var sourcePath = CreateTempDirectory();
+        var restorePath = CreateTempDirectory();
+        var backupPath = Path.Combine(CreateTempDirectory(), "backup.zip");
+        var logPath = Path.Combine(sourcePath, "app.log");
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using (var log = new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+        {
+            log.Write("active log"u8);
+            log.Flush();
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(logPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            var options = new ApplicationBackupOptions
+            {
+                SourceDirectoryPath = sourcePath,
+                DestinationFilePath = backupPath
+            };
+            if (useAsync)
+                await ApplicationBackup.CreateAsync(options, cancellationToken);
+            else
+                ApplicationBackup.Create(options);
+        }
+
+        await ZipFile.ExtractToDirectoryAsync(backupPath, restorePath, cancellationToken);
+        var restoredPath = Assert.Single(Directory.GetFiles(restorePath, "app.log", SearchOption.AllDirectories));
+        Assert.Equal("active log", await File.ReadAllTextAsync(restoredPath, cancellationToken));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(restoredPath));
+        }
+    }
+
+    [Fact]
     public async Task SafeFile_WriteAllTextAsync_ReplacesExistingFile()
     {
         var directoryPath = CreateTempDirectory();

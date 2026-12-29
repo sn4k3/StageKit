@@ -69,22 +69,4 @@ internal readonly struct ArchiveEncryption
         return archive.CreateEntry(entryName, compressionLevel);
     }
 
-    /// <summary>
-    /// Creates an archive entry from a file, encrypting it when encryption is enabled.
-    /// </summary>
-    public ZipArchiveEntry CreateEntryFromFile(
-        ZipArchive archive,
-        string filePath,
-        string entryName,
-        CompressionLevel compressionLevel)
-    {
-#if NET11_0_OR_GREATER
-        if (IsEnabled)
-        {
-            return archive.CreateEntryFromFile(filePath, entryName, compressionLevel, Password.Span, Method);
-        }
-#endif
-
-        return archive.CreateEntryFromFile(filePath, entryName, compressionLevel);
-    }
 }

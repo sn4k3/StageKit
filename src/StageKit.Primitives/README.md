@@ -239,7 +239,8 @@ stream.Write(Encoding.UTF8.GetBytes(json));
 // Dispose commits by default.
 ```
 
-Set `commitOnDispose` to `false` when you want to commit explicitly:
+Dispose also commits when an exception leaves the `using` block early, which can replace a complete file with a partial
+one. Set `commitOnDispose` to `false` and commit after the last write to keep the destination unchanged on failure:
 
 ```csharp
 await using var stream = new SafeFileStream("settings.json", commitOnDispose: false);

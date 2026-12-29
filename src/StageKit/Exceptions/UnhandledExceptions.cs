@@ -321,11 +321,7 @@ public static class UnhandledExceptions
             {
                 var report = args.ToCrashReport();
 
-                var handledExternally = false;
-                if (HandleCrashReport is not null)
-                {
-                    handledExternally = HandleCrashReport.Invoke(report);
-                }
+                var handledExternally = TryHandleCrashReport(report);
 
                 if (CrashReportsFile.IsEnabled)
                 {
@@ -363,6 +359,24 @@ public static class UnhandledExceptions
         }
 
         Environment.Exit(FatalExitCode);
+    }
+
+    /// <summary>
+    /// Invokes <see cref="HandleCrashReport"/>, treating a failing handler as not handled so the report is still saved.
+    /// </summary>
+    /// <param name="report">The crash report to hand over.</param>
+    /// <returns><see langword="true"/> when the handler took care of the report.</returns>
+    private static bool TryHandleCrashReport(CrashReport report)
+    {
+        try
+        {
+            return HandleCrashReport?.Invoke(report) ?? false;
+        }
+        catch (Exception e)
+        {
+            HandleSafeException(e, "[HandleCrashReport]");
+            return false;
+        }
     }
 
     private static void RunFatalCleanup()

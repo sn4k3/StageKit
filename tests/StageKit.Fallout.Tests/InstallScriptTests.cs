@@ -86,6 +86,8 @@ public class InstallScriptTests
         Assert.Contains("KILL_RUNNING_INSTANCES='true'", script, StringComparison.Ordinal);
         Assert.Contains("kill_running_instances()", script, StringComparison.Ordinal);
         Assert.Contains("pkill -TERM -x \"$EXECUTABLE_NAME\"", script, StringComparison.Ordinal);
+        Assert.Contains("if [ \"${#EXECUTABLE_NAME}\" -le 15 ]", script, StringComparison.Ordinal);
+        Assert.Contains("readlink \"$path/exe\"", script, StringComparison.Ordinal);
         const string installCall = "kill_running_instances\ninstall_selected_package";
         var downloadIndex = script.IndexOf("download_file \"$SELECTED_ASSET_URL\" \"$ASSET_FILE\"",
             StringComparison.Ordinal);

@@ -315,9 +315,41 @@ public static class ApplicationBackup
             var entryName = string.IsNullOrWhiteSpace(entryPrefix)
                 ? relativePath
                 : Path.Combine(entryPrefix, relativePath);
-            encryption.CreateEntryFromFile(archive, filePath, PathUtilities.NormalizeArchiveEntryName(entryName),
-                CompressionLevel.Optimal);
+            AddFileToArchive(archive, filePath, PathUtilities.NormalizeArchiveEntryName(entryName), encryption);
         }
+    }
+
+    /// <summary>
+    /// Adds a file to an archive, preserving its last write time.
+    /// </summary>
+    /// <param name="archive">The archive that receives the entry.</param>
+    /// <param name="filePath">The source file path.</param>
+    /// <param name="entryName">The normalized archive entry name.</param>
+    /// <param name="encryption">The entry encryption settings.</param>
+    /// <remarks>
+    /// The source is opened with <see cref="FileShare.ReadWrite"/> because
+    /// <see cref="ZipFileExtensions.CreateEntryFromFile(ZipArchive, string, string)"/> cannot read files another handle
+    /// still writes to on Windows, such as active logs.
+    /// </remarks>
+    internal static void AddFileToArchive(
+        ZipArchive archive,
+        string filePath,
+        string entryName,
+        ArchiveEncryption encryption = default)
+    {
+        using var fileStream = new FileStream(
+            filePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite,
+            4096,
+            FileOptions.SequentialScan);
+        var entry = encryption.CreateEntry(archive, entryName, CompressionLevel.Optimal);
+        entry.LastWriteTime = GetArchiveEntryTimestamp(filePath);
+        SetArchiveEntryUnixMode(entry, fileStream);
+
+        using var entryStream = entry.Open();
+        fileStream.CopyTo(entryStream);
     }
 
     internal static async Task AddDirectoryToArchiveAsync(
@@ -372,13 +404,6 @@ public static class ApplicationBackup
         CancellationToken cancellationToken = default,
         ArchiveEncryption encryption = default)
     {
-        var entry = encryption.CreateEntry(archive, entryName, CompressionLevel.Optimal);
-        entry.LastWriteTime = GetArchiveEntryTimestamp(filePath);
-#if NET10_0_OR_GREATER
-        await using var entryStream = await entry.OpenAsync(cancellationToken);
-#else
-        using var entryStream = entry.Open();
-#endif
         await using var fileStream = new FileStream(
             filePath,
             FileMode.Open,
@@ -386,12 +411,32 @@ public static class ApplicationBackup
             FileShare.ReadWrite,
             4096,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var entry = encryption.CreateEntry(archive, entryName, CompressionLevel.Optimal);
+        entry.LastWriteTime = GetArchiveEntryTimestamp(filePath);
+        SetArchiveEntryUnixMode(entry, fileStream);
+#if NET10_0_OR_GREATER
+        await using var entryStream = await entry.OpenAsync(cancellationToken);
+#else
+        using var entryStream = entry.Open();
+#endif
         await fileStream.CopyToAsync(entryStream, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Gets a file's last write time clamped to the range a zip entry can store (1980-01-01 to 2107-12-31).
     /// </summary>
+    /// <summary>
+    /// Records the source file's Unix mode in the upper 16 bits of the entry attributes, so extraction restores it.
+    /// </summary>
+    private static void SetArchiveEntryUnixMode(ZipArchiveEntry entry, FileStream source)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        const int regularFileType = 0x8000;
+        var mode = regularFileType | (int)File.GetUnixFileMode(source.SafeFileHandle);
+        entry.ExternalAttributes = (entry.ExternalAttributes & 0xFFFF) | (mode << 16);
+    }
+
     private static DateTimeOffset GetArchiveEntryTimestamp(string filePath)
     {
         var minimum = new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Local);

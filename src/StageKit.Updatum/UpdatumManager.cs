@@ -2076,13 +2076,15 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
             }
             else if (!string.IsNullOrWhiteSpace(EntryApplication.ProcessName))
             {
-                killCommands.Add($"taskkill /IM \"!{nameof(EntryApplication.ProcessName)}!\" /T >nul 2>&1");
+                // taskkill /IM only matches the image name with its extension.
+
             }
 
             if (!string.IsNullOrWhiteSpace(EntryApplication.AssemblyName))
             {
                 var name = $"{EntryApplication.AssemblyName}.exe";
-                if (killCommands.Count == 0 || EntryApplication.ProcessName != name)
+                if (killCommands.Count == 0 ||
+                    !string.Equals(EntryApplication.ProcessNameWithExtension, name, StringComparison.OrdinalIgnoreCase))
                 {
                     killCommands.Add($"taskkill /IM \"!ASSEMBLY_EXE_NAME!\" /T >nul 2>&1");
                 }
@@ -2311,38 +2313,41 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
             }
             else if (!string.IsNullOrWhiteSpace(EntryApplication.ProcessName))
             {
-                killCommands.Add($"-x \"${nameof(EntryApplication.ProcessName)}\"");
+                killCommands.Add($"{UpdatumInstallScript.KillByNameFunction} $SIGNAL \"${nameof(EntryApplication.ProcessName)}\"");
             }
 
             if (!string.IsNullOrWhiteSpace(EntryApplication.AssemblyName))
             {
                 if (killCommands.Count == 0 || EntryApplication.ProcessName != EntryApplication.AssemblyName)
                 {
-                    killCommands.Add($"-f \"${nameof(EntryApplication.AssemblyName)}\"");
+                    killCommands.Add($"pkill -$SIGNAL -f \"${nameof(EntryApplication.AssemblyName)}\"");
                 }
             }
 
             if (!string.IsNullOrWhiteSpace(EntryApplication.AssemblyLocation))
             {
-                killCommands.Add($"-f \"dotnet.+{Regex.Escape(Path.GetFileName(EntryApplication.AssemblyLocation)).EscapeBashDoubleQuoted()}\"");
+                killCommands.Add($"pkill -$SIGNAL -f \"dotnet.+{Regex.Escape(Path.GetFileName(EntryApplication.AssemblyLocation)).EscapeBashDoubleQuoted()}\"");
             }
 
             if (killCommands.Count > 0)
             {
                 // Kill processes
                 writer.WriteLine("echo \"- Killing processes\"");
+                UpdatumInstallScript.WriteUnixKillByNameFunction(writer);
                 writer.WriteLine("sleep 0.5");
                 writer.WriteLine();
 
+                writer.WriteLine("SIGNAL=TERM");
                 foreach (var killCommand in killCommands)
                 {
-                    writer.WriteLine($"pkill -TERM {killCommand} || true");
+                    writer.WriteLine($"{killCommand} || true");
                 }
 
                 writer.WriteLine("sleep 2");
+                writer.WriteLine("SIGNAL=KILL");
                 foreach (var killCommand in killCommands)
                 {
-                    writer.WriteLine($"pkill -KILL {killCommand} || true");
+                    writer.WriteLine($"{killCommand} || true");
                 }
 
                 writer.WriteLine("sleep 0.5");

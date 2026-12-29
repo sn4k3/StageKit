@@ -135,10 +135,37 @@ check_macos_version() {
   fi
 }
 
+terminate_running_instances() {
+  local pid path terminated=1
+  # Linux limits the process name that pkill -x matches to 15 characters.
+  if [ "${#EXECUTABLE_NAME}" -le 15 ]; then
+    command_exists pkill || return 1
+    pkill -TERM -x "$EXECUTABLE_NAME" 2>/dev/null
+    return
+  fi
+
+  if [ -d /proc/self ]; then
+    for path in /proc/[0-9]*; do
+      pid="${path##*/}"
+      path="$(readlink "$path/exe" 2>/dev/null)" || continue
+      path="${path% (deleted)}"
+      if [ "${path##*/}" = "$EXECUTABLE_NAME" ] && kill -TERM "$pid" 2>/dev/null; then
+        terminated=0
+      fi
+    done
+  else
+    while read -r pid path; do
+      if [ "${path##*/}" = "$EXECUTABLE_NAME" ] && kill -TERM "$pid" 2>/dev/null; then
+        terminated=0
+      fi
+    done < <(ps -axo pid=,comm=)
+  fi
+  return "$terminated"
+}
+
 kill_running_instances() {
   [ "$KILL_RUNNING_INSTANCES" = 'true' ] || return 0
-  command_exists pkill || return 0
-  if pkill -TERM -x "$EXECUTABLE_NAME" 2>/dev/null; then
+  if terminate_running_instances; then
     sleep 1
   fi
 }

@@ -239,11 +239,11 @@ public static class SupportBundleExporter
     {
         if (!File.Exists(filePath)) return;
 
-        encryption.CreateEntryFromFile(
+        ApplicationBackup.AddFileToArchive(
             archive,
             filePath,
             ApplicationBackup.NormalizeEntryName(entryName),
-            CompressionLevel.Optimal);
+            encryption);
     }
 
     /// <summary>

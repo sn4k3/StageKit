@@ -42,9 +42,13 @@ public sealed class ApplicationInstanceGuard : DisposableObject
     /// <summary>
     /// Gets a suggested global instance name based on the application domain-friendly name.
     /// </summary>
-    public static string SuggestedInstanceNameGlobal => OperatingSystem.IsWindows()
-        ? $"Global\\StageKit_{AppDomain.CurrentDomain.FriendlyName}"
-        : $"StageKit_{AppDomain.CurrentDomain.FriendlyName}";
+    /// <remarks>
+    /// The <c>Global\</c> prefix makes the name visible to every login session. Without it, each terminal or launcher
+    /// session on Linux and macOS gets its own mutex. Current .NET runtimes additionally limit named mutexes to the
+    /// current user on Linux and macOS.
+    /// </remarks>
+    public static string SuggestedInstanceNameGlobal =>
+        $"Global\\StageKit_{AppDomain.CurrentDomain.FriendlyName}";
 
     /// <summary>
     /// Gets a suggested instance name based on the application domain-friendly name and current user identity.
@@ -80,7 +84,6 @@ public sealed class ApplicationInstanceGuard : DisposableObject
     /// <summary>
     /// Gets a value indicating whether another process already owns the primary instance guard.
     /// </summary>
-    [MemberNotNullWhen(false, nameof(PrimaryProcess))]
     public bool IsSecondary => !IsPrimary;
 
     /// <summary>
@@ -88,7 +91,8 @@ public sealed class ApplicationInstanceGuard : DisposableObject
     /// </summary>
     /// <remarks>If the current process is designated as primary, this property returns the current process.
     /// Otherwise, it returns the first process with the same name as the current process, ordered by process ID,
-    /// excluding the current process itself.</remarks>
+    /// excluding the current process itself, or <see langword="null"/> when no such process is found, for example
+    /// because the primary process has just exited or runs under a different name.</remarks>
     public Process? PrimaryProcess
     {
         get
