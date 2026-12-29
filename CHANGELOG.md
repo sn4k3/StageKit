@@ -1,6 +1,15 @@
+# v0.5.3 (29/12/2026)
+
+- Update Fallout and its global tool to 10.5.2, which references the patched `YamlDotNet` 18.1.2
+  (GHSA-r5w3-c3gf-w53h), and remove the explicit `YamlDotNet` pin from StageKit.Fallout
+- Use `Microsoft.Extensions.Logging.Abstractions` 10.0.16 for net8.0 in StageKit, because 11.x does not support net8.0
+  and emits build warnings
+
 # v0.5.2 (24/12/2026)
 
-- Fix Windows installers losing files on downgrades, or on upgrades when an installed file has a higher version than the   new one, such as `System.IO.Compression.Native.dll` from .NET 6; existing installer projects need `<Property Id="REINSTALLMODE" Value="amus"/>` added to their `Package.wxs`
+- Fix Windows installers losing files on downgrades, or on upgrades when an installed file has a higher version than the
+  new one, such as `System.IO.Compression.Native.dll` from .NET 6; existing installer projects need
+  `<Property Id="REINSTALLMODE" Value="amus"/>` added to their `Package.wxs`
 - Pin `YamlDotNet` to 18.1.2 in StageKit.Fallout, replacing the vulnerable 16.3.0 that Fallout depends on
   (GHSA-r5w3-c3gf-w53h)
 

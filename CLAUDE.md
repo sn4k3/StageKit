@@ -16,7 +16,7 @@ These MCP tools are configured at the user level and available in this repo:
 
 ## Build & Test
 
-The four packed libraries (`StageKit`, `StageKit.Primitives`, `StageKit.Runtime`, `StageKit.Updatum`) multi-target `net8.0`, `net10.0`, and `net11.0` (see `Directory.Build.props`). `StageKit.Fallout` targets `net10.0` and `net11.0`; the demos, `builds/build`, and all test projects pin `net11.0` only (so tests exercise the `NET11_0_OR_GREATER` code paths). Tests are xUnit v3 (run as executables via the Microsoft Testing Platform).
+The four shared libraries (`StageKit`, `StageKit.Primitives`, `StageKit.Runtime`, `StageKit.Updatum`) multi-target `net8.0`, `net10.0`, and `net11.0` (see `Directory.Build.props`). `StageKit.Fallout` is also packed and targets `net10.0` and `net11.0`; the demos, `builds/build`, and all test projects pin `net11.0` only (so tests exercise the `NET11_0_OR_GREATER` code paths). Tests are xUnit v3 (run as executables via the Microsoft Testing Platform).
 
 ```powershell
 dotnet restore
@@ -57,7 +57,7 @@ dotnet run --project .\demo\Updatum.Demo\Updatum.Demo.csproj
 
 Per-format logic is split across `StageKitBuild.Windows/Linux/MacOS/Portable/DotNetSingleFile.cs` plus `LinuxPackage.cs` / `MacPackage.cs`. The `Build` subclass in `builds/build/Build.cs` shows the customization surface: `SoftwareName`, `ExcludedProjectNameTokens` (tokens that disqualify a project from being auto-detected as `MainProject` — e.g. `test`, `demo`, `build`, `fake`), `BeforePublishRid`/`AfterPublishRid` callbacks, and `Create*AppBundleOptions` overrides.
 
-`.github/workflows/release.yml` (manual `workflow_dispatch`, dry-run by default) is a separate, simpler path: it packs the four published libraries, pushes to NuGet.org + GitHub Packages, tags `v<Version>`, and cuts a GitHub release from the top `CHANGELOG.md` section with the built runtime assets attached.
+`.github/workflows/release.yml` (manual `workflow_dispatch`, dry-run by default) is a separate, simpler path: it packs the five published libraries (the four shared libraries plus `StageKit.Fallout`), pushes to NuGet.org + GitHub Packages, tags `v<Version>`, and cuts a GitHub release from the top `CHANGELOG.md` section with the built runtime assets attached.
 
 ## Repository Layout
 
@@ -66,7 +66,7 @@ src/StageKit              core application infrastructure (packed)
 src/StageKit.Primitives   dependency-light reusable helpers (packed)
 src/StageKit.Runtime      runtime / entry-application helpers (packed)
 src/StageKit.Updatum      GitHub release updater (packed)
-src/StageKit.Fallout      build-pipeline library (not packed; Fallout-based)
+src/StageKit.Fallout      build-pipeline library (packed; Fallout-based)
 demo/StageKit.Demo        Avalonia workshop for StageKit and Updatum
 demo/StageKit.DemoCmd     command-line demo for core StageKit
 demo/Updatum.Demo         console "fake app" demo for the updater (ProductName Updatum.FakeApp)
@@ -115,7 +115,7 @@ From `CONTRIBUTING.md` / `AGENTS.md` — enforced by review, not tooling:
 - Prefix factory methods with `Create`; query/measurement methods with `Get`.
 - Use C# 14 explicit `extension` blocks for new extensions where appropriate.
 - Prefer `ArgumentNullException.ThrowIfNull(...)` / `ArgumentException.ThrowIfNullOrWhiteSpace(...)` for guard clauses.
-- Multi-target compatibility: gate `Lock` with `#if NET10_0_OR_GREATER`, fall back to `object` for net8.0 (see `RootSettingsFile`, `UnhandledExceptions`). Never let an unguarded net10-only API into the four packed libraries. Likewise gate .NET 11 APIs with `#if NET11_0_OR_GREATER` and keep the older path (see `ProcessHelper`'s private core methods). Check the new API's semantics before substituting it: e.g. .NET 11 `Process.Run`/`RunAsync`/`RunAndCaptureTextAsync` kill only the direct child on timeout/cancel, reject `UseShellExecute`, and `RunAsync` returns `Canceled` instead of throwing — so `ProcessHelper` keeps its own tree-kill and wait logic and only uses `StartAndForget`, `WaitForExitStatus*`, `TryWaitForExitStatus`, `RunAndCaptureText`, and `ReadAllTextAsync`.
+- Multi-target compatibility: gate `Lock` with `#if NET10_0_OR_GREATER`, fall back to `object` for net8.0 (see `RootSettingsFile`, `UnhandledExceptions`). Never let an unguarded net10-only API into the four shared libraries. Likewise gate .NET 11 APIs with `#if NET11_0_OR_GREATER` and keep the older path (see `ProcessHelper`'s private core methods). Check the new API's semantics before substituting it: e.g. .NET 11 `Process.Run`/`RunAsync`/`RunAndCaptureTextAsync` kill only the direct child on timeout/cancel, reject `UseShellExecute`, and `RunAsync` returns `Canceled` instead of throwing — so `ProcessHelper` keeps its own tree-kill and wait logic and only uses `StartAndForget`, `WaitForExitStatus*`, `TryWaitForExitStatus`, `RunAndCaptureText`, and `ReadAllTextAsync`.
 - Do not add new runtime dependencies to the packed libraries without clear benefit.
 - Preserve each file's existing line endings (repo is LF) when editing.
 - Public API changes want XML docs, a focused test, a README note when user-facing, and a `CHANGELOG.md` entry in the top section. Do not rename public types without flagging the breaking change.

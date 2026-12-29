@@ -31,8 +31,8 @@ exposes ready-made targets to restore, compile, run, and publish an application 
 ## Requirements
 
 - .NET 11 SDK
-- `Fallout.Common` and `Fallout.Utilities` 10.5.0
-- The `fallout` global tool 10.5.0, pinned in `.config/dotnet-tools.json`
+- `Fallout.Common` and `Fallout.Utilities` 10.5.2
+- The `fallout` global tool 10.5.2, pinned in `.config/dotnet-tools.json`
 
 ### Native packaging tools
 
