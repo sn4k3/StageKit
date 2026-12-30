@@ -505,6 +505,42 @@ public sealed class PrimitivesTests
     }
 
     [Fact]
+    public async Task ProcessHelper_GetShellOutput_WindowsPreservesQuotedCommand()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var executable = Path.Combine(Environment.SystemDirectory, "where.exe");
+        var command = $"\"{executable}\" \"cmd.exe\"";
+        var sync = ProcessHelper.GetShellOutput(command);
+        var asyncResult = await ProcessHelper.GetShellOutputAsync(command, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, sync.ExitCode);
+        Assert.Contains("cmd.exe", sync.StandardOutput, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, asyncResult.ExitCode);
+        Assert.Equal(sync.StandardOutput, asyncResult.StandardOutput);
+    }
+
+    [Fact]
+    public void ProcessHelper_GetShellOutput_WindowsRunsUnquotedExecutablePathWithSpaces()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var directoryPath = Path.Combine(CreateTempDirectory(), "with space");
+        Directory.CreateDirectory(directoryPath);
+        var executable = Path.Combine(directoryPath, "whoami.exe");
+        File.Copy(Path.Combine(Environment.SystemDirectory, "whoami.exe"), executable);
+
+        try
+        {
+            Assert.Equal(0, ProcessHelper.GetShellOutput(executable).ExitCode);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(directoryPath)!, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ProcessHelper_CreateShellProcessStartInfo_UsesHostShellWithoutElevation()
     {
         const string command = "echo stagekit";
@@ -512,9 +548,15 @@ public sealed class PrimitivesTests
         var startInfo = ProcessHelper.CreateShellProcessStartInfo(command);
 
         Assert.Equal(OperatingSystem.IsWindows() ? "cmd.exe" : "bash", startInfo.FileName);
-        Assert.Equal(
-            OperatingSystem.IsWindows() ? ["/d", "/c", command] : ["-c", command],
-            startInfo.ArgumentList);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal($"/d /c \"{command}\"", startInfo.Arguments);
+            Assert.Empty(startInfo.ArgumentList);
+        }
+        else
+        {
+            Assert.Equal(["-c", command], startInfo.ArgumentList);
+        }
         Assert.False(startInfo.UseShellExecute);
         Assert.Empty(startInfo.Verb);
     }
@@ -522,16 +564,20 @@ public sealed class PrimitivesTests
     [Fact]
     public void ProcessHelper_CreateShellProcessStartInfo_PrependsHostCommandSwitchesToArgumentList()
     {
-        string[] arguments = ["echo stagekit", "argument zero"];
+        string[] arguments = ["echo", "argument zero", "one"];
 
         var startInfo = ProcessHelper.CreateShellProcessStartInfo(arguments);
 
         Assert.Equal(OperatingSystem.IsWindows() ? "cmd.exe" : "bash", startInfo.FileName);
-        Assert.Equal(
-            OperatingSystem.IsWindows()
-                ? ["/d", "/c", .. arguments]
-                : ["-c", .. arguments],
-            startInfo.ArgumentList);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal("/d /c \"echo \"argument zero\" one\"", startInfo.Arguments);
+            Assert.Empty(startInfo.ArgumentList);
+        }
+        else
+        {
+            Assert.Equal(["-c", .. arguments], startInfo.ArgumentList);
+        }
         Assert.False(startInfo.UseShellExecute);
         Assert.Empty(startInfo.Verb);
     }
@@ -724,7 +770,8 @@ public sealed class PrimitivesTests
         if (OperatingSystem.IsWindows())
         {
             Assert.Equal("cmd.exe", startInfo.FileName);
-            Assert.Equal(["/d", "/c", command], startInfo.ArgumentList);
+            Assert.Equal($"/d /c \"{command}\"", startInfo.Arguments);
+            Assert.Empty(startInfo.ArgumentList);
             Assert.Equal("runas", startInfo.Verb);
             Assert.True(startInfo.UseShellExecute);
         }
@@ -1013,11 +1060,55 @@ public sealed class PrimitivesTests
     }
 
     [Fact]
+    public async Task ShellScriptFile_WindowsReadsAndPrintsNonAsciiPath()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var temp = new TemporaryDirectory(prefix: "stagekit-unicode");
+        var path = Path.Combine(temp.DirectoryPath, "Conceição.txt");
+        File.WriteAllText(path, "Found");
+        using var script = ShellScriptFile.CreateTemporary(temp.DirectoryPath);
+        script.WriteLine($"type \"{path}\"");
+        script.WriteLine("echo Conceição");
+        var output = await script.ExecuteAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, output.ExitCode);
+        Assert.Contains("Found", output.StandardOutput, StringComparison.Ordinal);
+        Assert.Contains("Conceição", output.StandardOutput, StringComparison.Ordinal);
+        Assert.Empty(output.StandardError);
+    }
+
+    [Fact]
+    public void UnixSystem_SetUnixPermissions_SymbolicModePreservesReadAndWriteBits()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        using var temp = new TemporaryDirectory(prefix: "stagekit-mode");
+        var path = Path.Combine(temp.DirectoryPath, "permissions");
+        File.WriteAllText(path, "");
+        UnixSystem.SetUnixPermissions(path, "644");
+        UnixSystem.SetUnixPermissions(path, "+x");
+
+        Assert.Equal((UnixFileMode)Convert.ToInt32("755", 8), File.GetUnixFileMode(path));
+    }
+
+    [Fact]
+    public void HostSystem_IsPathWithinDrive_RequiresDirectoryBoundary()
+    {
+        var root = OperatingSystem.IsWindows() ? @"C:\mnt\data" : "/mnt/data";
+        Assert.True(HostSystem.IsPathWithinDrive(root, root));
+        Assert.True(HostSystem.IsPathWithinDrive(Path.Combine(root, "subdirectory"), root));
+        Assert.False(HostSystem.IsPathWithinDrive(root + "base", root));
+        Assert.Equal(string.Equals(root, root.ToUpperInvariant(), HostSystem.HostStringComparison),
+            HostSystem.IsPathWithinDrive(root.ToUpperInvariant(), root));
+    }
+
+    [Fact]
     public void ShellScriptFile_UsesPlatformPreambleAndWritesItOnDispose()
     {
         var directoryPath = CreateTempDirectory();
         var filePath = Path.Combine(directoryPath, $"preamble{ShellScriptFile.ScriptFileExtension}");
-        var expected = (OperatingSystem.IsWindows() ? "@echo off" : "#!/usr/bin/env bash") + "\n";
+        var expected = OperatingSystem.IsWindows() ? "@echo off\r\nchcp 65001 >nul\r\n" : "#!/usr/bin/env bash\n";
 
         try
         {
@@ -1159,7 +1250,7 @@ public sealed class PrimitivesTests
     {
         using var script = ShellScriptFile.CreateTemporary(CreateTempDirectory());
         var preamble = script.GetScript();
-        var newLine = "\n";
+        var newLine = OperatingSystem.IsWindows() ? "\r\n" : "\n";
 
         script.WriteLines("one", "two");
         script.WriteLines(new List<string?> { "three" });
@@ -1178,7 +1269,7 @@ public sealed class PrimitivesTests
     public async Task ShellScriptFile_WriteLinesAsyncAndComments_AppendEveryLine()
     {
         using var script = ShellScriptFile.CreateTemporary(CreateTempDirectory());
-        var newLine = "\n";
+        var newLine = OperatingSystem.IsWindows() ? "\r\n" : "\n";
         var commentPrefix = OperatingSystem.IsWindows() ? "rem " : "# ";
         script.Clear();
         var preamble = script.GetScript();
@@ -1200,7 +1291,7 @@ public sealed class PrimitivesTests
     public void ShellScriptFile_WriteLinesIfPlatform_AppendsEveryLineOnMatchingHost()
     {
         using var script = ShellScriptFile.CreateTemporary(CreateTempDirectory());
-        var newLine = "\n";
+        var newLine = OperatingSystem.IsWindows() ? "\r\n" : "\n";
         script.Clear();
         var preamble = script.GetScript();
 

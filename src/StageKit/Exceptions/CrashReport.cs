@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -26,9 +25,24 @@ public record CrashReport
     public static string? AppendTextBeforeCustomData { get; set; }
 
     /// <summary>
-    /// Gets the unique crash report identifier.
+    /// Gets the time-based crash report identifier, which increases within the process.
     /// </summary>
-    public long Id { get; init; } = Stopwatch.GetTimestamp();
+    public long Id { get; init; } = GetNextId();
+
+    private static long _lastId;
+
+    private static long GetNextId()
+    {
+        long previous;
+        long next;
+        do
+        {
+            previous = Interlocked.Read(ref _lastId);
+            next = Math.Max(DateTime.UtcNow.Ticks, previous + 1);
+        } while (Interlocked.CompareExchange(ref _lastId, next, previous) != previous);
+
+        return next;
+    }
 
     /// <summary>
     /// Gets the application version captured when the report was created.
@@ -161,7 +175,7 @@ public record CrashReport
             sb.AppendLine($"CPU usage: System={CpuPrivilegedTime}   User={CpuUserTime}   Total={CpuTotalTime}");
             sb.AppendLine($"RAM usage: {Helpers.ToFileSizeString(ProcessWorkingSet64)}");
             sb.AppendLine(
-                $"GC heap: {Helpers.ToFileSizeString(GcTotalMemory)}   Allocated: {Helpers.ToFileSizeString(GcTotalAllocatedBytes)}   Collections: {string.Join('/', GcCollectionCounts.Select(i => Helpers.ToFileSizeString(i)))}");
+                $"GC heap: {Helpers.ToFileSizeString(GcTotalMemory)}   Allocated: {Helpers.ToFileSizeString(GcTotalAllocatedBytes)}   Collections: {string.Join('/', GcCollectionCounts)}");
             sb.AppendLine($"System elapsed: {SystemElapsedRuntime}");
             sb.AppendLine($"Program elapsed: {ProgramElapsedRuntime}");
 

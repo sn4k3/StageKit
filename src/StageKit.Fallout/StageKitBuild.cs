@@ -2,6 +2,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Fallout.Common;
 using Fallout.Common.IO;
 using Fallout.Solutions;
@@ -700,7 +701,10 @@ public abstract partial class StageKitBuild : FalloutBuild
         {
             try
             {
-                variables[property.Name] = FormatPrintValue(property.GetValue(this));
+                var value = property.GetValue(this);
+                variables[property.Name] = property.Name == nameof(MacPassword) && value is string { Length: > 0 }
+                    ? "***"
+                    : FormatPrintValue(value);
             }
             catch (Exception exception)
             {
@@ -730,6 +734,29 @@ public abstract partial class StageKitBuild : FalloutBuild
         }
     }
 
+    private static readonly JsonSerializerOptions PrintJsonOptions = new()
+    {
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver
+        {
+            Modifiers =
+            {
+                static typeInfo =>
+                {
+                    if (!typeof(global::StageKit.Fallout.MacAppBundleOptions).IsAssignableFrom(typeInfo.Type))
+                        return;
+
+                    var password = typeInfo.Properties.First(p => p.Name == nameof(MacAppBundleOptions.Password));
+                    var getPassword = password.Get;
+                    password.Get = value =>
+                    {
+                        var secret = getPassword?.Invoke(value);
+                        return secret is string { Length: > 0 } ? "***" : secret;
+                    };
+                }
+            }
+        }
+    };
+
     private static string FormatPrintValue(object? value)
     {
         if (value is null)
@@ -742,7 +769,7 @@ public abstract partial class StageKitBuild : FalloutBuild
             global::StageKit.Fallout.LinuxAppBundleOptions or
             global::StageKit.Fallout.WindowsInstallerOptions or
             FileAssociation)
-            return JsonSerializer.Serialize(value, value.GetType());
+            return JsonSerializer.Serialize(value, value.GetType(), PrintJsonOptions);
 
         if (value is Solution solution)
             return solution.Path.ToString();

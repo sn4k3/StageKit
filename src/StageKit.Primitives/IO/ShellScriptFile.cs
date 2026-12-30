@@ -65,7 +65,7 @@ public sealed class ShellScriptFile : TextWriter
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
 
-        NewLine = "\n";
+        NewLine = OperatingSystem.IsWindows() ? "\r\n" : "\n";
         FilePath = Path.GetFullPath(filePath);
         RequireElevation = requireElevation;
         DeleteOnDispose = deleteOnDispose;
@@ -920,7 +920,16 @@ public sealed class ShellScriptFile : TextWriter
 
     private void AppendPlatformPreamble()
     {
-        _builder.Append(OperatingSystem.IsWindows() ? "@echo off" : "#!/usr/bin/env bash").Append(CoreNewLine);
+        if (OperatingSystem.IsWindows())
+        {
+            _builder.Append("@echo off").Append(CoreNewLine);
+            _builder.Append("chcp 65001 >nul").Append(CoreNewLine);
+        }
+        else
+        {
+            _builder.Append("#!/usr/bin/env bash").Append(CoreNewLine);
+        }
+
         _isFlushPending = true;
     }
 
@@ -930,6 +939,12 @@ public sealed class ShellScriptFile : TextWriter
         {
             var exitCode = ProcessHelper.StartProcess(startInfo, waitForCompletion: true);
             return new ProcessOutput(exitCode, string.Empty, string.Empty);
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            startInfo.StandardOutputEncoding = Utf8WithoutBom;
+            startInfo.StandardErrorEncoding = Utf8WithoutBom;
         }
 
         return ProcessHelper.GetProcessOutput(startInfo);
@@ -947,6 +962,12 @@ public sealed class ShellScriptFile : TextWriter
                     cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             return new ProcessOutput(exitCode, string.Empty, string.Empty);
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            startInfo.StandardOutputEncoding = Utf8WithoutBom;
+            startInfo.StandardErrorEncoding = Utf8WithoutBom;
         }
 
         return await ProcessHelper.GetProcessOutputAsync(startInfo, cancellationToken).ConfigureAwait(false);

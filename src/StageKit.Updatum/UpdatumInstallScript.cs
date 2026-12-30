@@ -50,8 +50,7 @@ internal static class UpdatumInstallScript
     /// </summary>
     /// <param name="writer">The script writer.</param>
     /// <remarks>
-    /// Linux limits the process name that <c>pkill -x</c> matches to 15 characters, so longer names never match and are
-    /// compared with the executable path instead.
+    /// Compares the executable basename directly to support long names and names containing regex metacharacters.
     /// </remarks>
     internal static void WriteUnixKillByNameFunction(TextWriter writer)
     {
@@ -59,9 +58,7 @@ internal static class UpdatumInstallScript
 
         writer.WriteLine($"{KillByNameFunction}() {{");
         writer.WriteLine("  local signal=\"$1\" name=\"$2\" pid path");
-        writer.WriteLine("  if [[ ${#name} -le 15 ]]; then");
-        writer.WriteLine("    pkill \"-$signal\" -x \"$name\"");
-        writer.WriteLine("  elif [[ -d /proc/self ]]; then");
+        writer.WriteLine("  if [[ -d /proc/self ]]; then");
         writer.WriteLine("    for path in /proc/[0-9]*; do");
         writer.WriteLine("      pid=\"${path##*/}\"");
         writer.WriteLine("      path=\"$(readlink \"$path/exe\" 2>/dev/null)\" || continue");
@@ -74,6 +71,32 @@ internal static class UpdatumInstallScript
         writer.WriteLine("    done < <(ps -axo pid=,comm=)");
         writer.WriteLine("  fi");
         writer.WriteLine("}");
+    }
+
+    internal static void WriteLinuxKillDotNetAssemblyFunction(TextWriter writer)
+    {
+        writer.WriteLine("""
+            kill_dotnet_assembly() {
+              local signal="$1" assembly="$2" process executable launcher argument cwd
+              for process in /proc/[0-9]*; do
+                executable="$(readlink "$process/exe" 2>/dev/null)" || continue
+                [[ "${executable##*/}" == dotnet ]] || continue
+                {
+                  IFS= read -r -d '' launcher && IFS= read -r -d '' argument || continue
+                  if [[ "$argument" == exec ]]; then
+                    IFS= read -r -d '' argument || continue
+                  fi
+                } 2>/dev/null < "$process/cmdline" || continue
+                if [[ "$argument" != /* ]]; then
+                  cwd="$(readlink "$process/cwd" 2>/dev/null)" || continue
+                  argument="$cwd/$argument"
+                fi
+                if [[ "$argument" -ef "$assembly" ]]; then
+                  kill "-$signal" "${process##*/}" 2>/dev/null || true
+                fi
+              done
+            }
+            """);
     }
 
     internal static void WriteWindowsInstallerExecution(TextWriter writer)

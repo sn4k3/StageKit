@@ -388,51 +388,166 @@ function Start-Installer([string] $Path) {
     }
 }
 
-function Add-ToUserPath([string] $Directory) {
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $entries = @($userPath -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    $alreadyPresent = $entries | Where-Object {
-        [string]::Equals($_.TrimEnd('\'), $Directory.TrimEnd('\'),
-            [StringComparison]::OrdinalIgnoreCase)
+function Send-EnvironmentChange {
+    if (-not ('StageKitInstall.NativeMethods' -as [type])) {
+        Add-Type -Namespace StageKitInstall -Name NativeMethods -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern System.IntPtr SendMessageTimeout(System.IntPtr window, uint message, System.UIntPtr wParam,
+    string lParam, uint flags, uint timeout, out System.UIntPtr result);
+'@ -ErrorAction Stop
     }
-    if ($null -eq $alreadyPresent) {
-        $newPath = (@($entries) + $Directory) -join ';'
-        [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+    $result = [UIntPtr]::Zero
+    [void] [StageKitInstall.NativeMethods]::SendMessageTimeout([IntPtr] 0xffff, 0x001a, [UIntPtr]::Zero,
+        'Environment', 2, 1000, [ref] $result)
+}
+
+function Test-PathEntry([string] $Entry, [string] $Directory) {
+    $expanded = [Environment]::ExpandEnvironmentVariables($Entry.Trim().Trim('"'))
+    return [string]::Equals($expanded.TrimEnd('\', '/'), $Directory.TrimEnd('\', '/'),
+        [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Add-ToUserPath([string] $Directory) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try {
+        $userPath = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $entries = @(([string] $userPath) -split ';')
+        if (-not ($entries | Where-Object { Test-PathEntry $_ $Directory })) {
+            $kind = if ($null -eq $userPath) { [Microsoft.Win32.RegistryValueKind]::String } else { $key.GetValueKind('Path') }
+            $newPath = if ([string]::IsNullOrEmpty($userPath)) { $Directory } else { "$userPath;$Directory" }
+            $key.SetValue('Path', $newPath, $kind)
+            Send-EnvironmentChange
+        }
+    } finally {
+        $key.Dispose()
     }
 
-    if ($env:Path -notlike "*$Directory*") {
+    if (-not (($env:Path -split ';') | Where-Object { Test-PathEntry $_ $Directory })) {
         $env:Path = "$Directory;$env:Path"
+    }
+}
+
+function Assert-NoMsiInstall([string] $Destination) {
+    $registryPaths = @(
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+        'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+    foreach ($root in $registryPaths) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($key in Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue) {
+            if ($key.GetValue('WindowsInstaller') -eq 1 -and $key.GetValue('DisplayName') -eq $ApplicationName) {
+                $location = [string] $key.GetValue('InstallLocation')
+                if ($location -and (Test-PathEntry $location $Destination)) {
+                    Stop-Install "An MSI installation of $ApplicationName already occupies $Destination. Uninstall it first."
+                }
+            }
+        }
     }
 }
 
 function Install-SingleFile([string] $Path) {
     $destination = Join-Path $env:LOCALAPPDATA "Programs\$ApplicationSlug"
+    Assert-NoMsiInstall $destination
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     Copy-Item -LiteralPath $Path -Destination (Join-Path $destination $SingleFileName) -Force
     Add-ToUserPath $destination
 }
 
+function Restore-PortableFiles([string] $Source, [string] $Destination) {
+    foreach ($entry in Get-ChildItem -LiteralPath $Source -Force -ErrorAction Stop) {
+        $target = Join-Path $Destination $entry.Name
+        $existing = if (Test-Path -LiteralPath $target -ErrorAction Stop) {
+            Get-Item -LiteralPath $target -Force -ErrorAction Stop
+        }
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Cannot safely copy the link $($entry.FullName)."
+        }
+        if ($entry.PSIsContainer) {
+            if ($null -eq $existing) {
+                [void] [IO.Directory]::CreateDirectory($target)
+            } elseif (-not $existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Cannot restore the directory $($entry.FullName) at $target."
+            }
+            Restore-PortableFiles $entry.FullName $target
+        } elseif ($null -eq $existing) {
+            [IO.File]::Copy($entry.FullName, $target)
+        }
+    }
+}
+
 function Install-Portable([string] $Path) {
     $destination = Join-Path $env:LOCALAPPDATA "Programs\$ApplicationSlug"
-    $stagingDirectory = "$destination.new"
-    Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Path $stagingDirectory -Force | Out-Null
-    Expand-Archive -LiteralPath $Path -DestinationPath $stagingDirectory -Force
-    $executable = Get-ChildItem -LiteralPath $stagingDirectory -Filter $ExecutableName -File -Recurse |
-        Select-Object -First 1
-    if ($null -eq $executable) {
-        Stop-Install "The archive does not contain $ExecutableName."
-    }
+    Assert-NoMsiInstall $destination
+    $work = "$destination.install.$([Guid]::NewGuid().ToString('N'))"
+    $stagingDirectory = Join-Path $work 'new'
+    $backup = Join-Path $work 'previous'
+    $hasBackup = $false
+    try {
+        [void] [IO.Directory]::CreateDirectory($stagingDirectory)
+        Expand-Archive -LiteralPath $Path -DestinationPath $stagingDirectory -ErrorAction Stop
+        $executable = Get-ChildItem -LiteralPath $stagingDirectory -Filter $ExecutableName -File -Recurse -ErrorAction Stop |
+            Select-Object -First 1
+        if ($null -eq $executable) {
+            Stop-Install "The archive does not contain $ExecutableName."
+        }
 
-    Remove-Item -LiteralPath $destination -Recurse -Force -ErrorAction SilentlyContinue
-    Move-Item -LiteralPath $stagingDirectory -Destination $destination
-    $relativeDirectory = $executable.DirectoryName.Substring($stagingDirectory.Length).TrimStart('\')
-    $executableDirectory = if ([string]::IsNullOrWhiteSpace($relativeDirectory)) {
-        $destination
-    } else {
-        Join-Path $destination $relativeDirectory
+        $relativeExecutable = $executable.FullName.Substring($stagingDirectory.Length + 1)
+        $existing = if (Test-Path -LiteralPath $destination -ErrorAction Stop) {
+            Get-Item -LiteralPath $destination -Force -ErrorAction Stop
+        }
+        if ($null -ne $existing) {
+            if (-not $existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Stop-Install "Portable destination is not a regular directory: $destination"
+            }
+            $hasEntries = Get-ChildItem -LiteralPath $destination -Force -ErrorAction Stop | Select-Object -First 1
+            if ($null -ne $hasEntries -and -not (Test-Path -LiteralPath (Join-Path $destination $relativeExecutable) -PathType Leaf -ErrorAction Stop)) {
+                Stop-Install "Portable destination is not a previous installation of ${ApplicationName}: $destination"
+            }
+        }
+
+        $running = Get-Process -ErrorAction Stop | Where-Object {
+            $_.Path -and $_.Path.StartsWith("$destination\", [StringComparison]::OrdinalIgnoreCase)
+        } | Select-Object -First 1
+        if ($null -ne $running) {
+            Stop-Install "Close $($running.ProcessName) (PID $($running.Id)) before installing to $destination."
+        }
+
+        if ($null -ne $existing) {
+            [IO.Directory]::Move($destination, $backup)
+            $hasBackup = $true
+        }
+        try {
+            [IO.Directory]::Move($stagingDirectory, $destination)
+        } catch {
+            if ($hasBackup) {
+                try {
+                    [IO.Directory]::Move($backup, $destination)
+                    $hasBackup = $false
+                } catch {
+                    throw "Could not restore the previous installation. It is saved at $backup. $($_.Exception.Message)"
+                }
+            }
+            throw "Could not replace the installation at $destination. $($_.Exception.Message)"
+        }
+
+        if ($hasBackup) {
+            try {
+                Restore-PortableFiles $backup $destination
+            } catch {
+                throw "Could not restore all existing files. The previous installation is saved at $backup. $($_.Exception.Message)"
+            }
+            Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction Stop
+            $hasBackup = $false
+        }
+
+        Add-ToUserPath ([IO.Path]::GetDirectoryName((Join-Path $destination $relativeExecutable)))
+    } finally {
+        if (-not $hasBackup -and (Test-Path -LiteralPath $work -ErrorAction Stop)) {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop
+        }
     }
-    Add-ToUserPath $executableDirectory
 }
 
 $ResolvedArguments = Resolve-Arguments
@@ -474,6 +589,8 @@ try {
     }
 
     Write-Host "$ApplicationName was installed successfully."
+} catch {
+    Stop-Install $_.Exception.Message
 } finally {
     Remove-Item -LiteralPath $TemporaryDirectory -Recurse -Force -ErrorAction SilentlyContinue
 }

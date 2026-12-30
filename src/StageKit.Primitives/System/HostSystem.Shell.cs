@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using StageKit.Primitives.Extensions;
 
 namespace StageKit.Primitives.System;
 
@@ -300,7 +301,7 @@ public static partial class HostSystem
             {
                 var psi = new ProcessStartInfo(wtPath) { UseShellExecute = true };
                 if (resolvedDir is not null)
-                    psi.Arguments = $"-d \"{resolvedDir}\"";
+                    psi.Arguments = $"-d {resolvedDir.QuoteProcessArgument()}";
                 return psi;
             }
 
@@ -379,7 +380,7 @@ public static partial class HostSystem
             var flag = keepOpen ? "/k" : "/c";
             if (TryFindExecutable("wt.exe", out var wtPath))
             {
-                var dirArg = resolvedDir is not null ? $"-d \"{resolvedDir}\" " : string.Empty;
+                var dirArg = resolvedDir is not null ? $"-d {resolvedDir.QuoteProcessArgument()} " : string.Empty;
                 return new ProcessStartInfo(wtPath, $"{dirArg}cmd.exe {flag} {command}") { UseShellExecute = true };
             }
 

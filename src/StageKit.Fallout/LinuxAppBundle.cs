@@ -40,7 +40,8 @@ public static partial class LinuxAppBundle
 
         var mimeTypes = ResolveMimeTypes(options);
         var hasMimeTypes = mimeTypes.Count > 0;
-        var execArgs = hasMimeTypes ? " %F" : string.Empty;
+        var hasUrlSchemes = mimeTypes.Any(type => type.StartsWith("x-scheme-handler/", StringComparison.OrdinalIgnoreCase));
+        var execArgs = hasUrlSchemes ? " %U" : hasMimeTypes ? " %F" : string.Empty;
         var mimeTypeLine = hasMimeTypes
             ? $"\nMimeType={FormatDesktopList(mimeTypes, nameof(options.FileAssociations))}"
             : string.Empty;

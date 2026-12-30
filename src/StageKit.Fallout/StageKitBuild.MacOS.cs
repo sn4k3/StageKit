@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Fallout.Common;
 using Fallout.Common.IO;
 using Fallout.Common.Tooling;
@@ -19,12 +20,16 @@ public partial class StageKitBuild
     public const string MultiArchMacOSRuntimeIdentifier = "osx-multiarch";
 
     /// <summary>
-    /// Gets the code signing identity used to sign macOS applications and packages (e.g. 'Developer ID Application: Company (TEAMID)').
+    /// Gets the code signing identity used to sign macOS application bundles (e.g. 'Developer ID Application: Company (TEAMID)').
     /// If omitted and notarization is not configured, ad-hoc signing ('-') is used.
     /// </summary>
     [Parameter(
         "macOS code signing identity (e.g. 'Developer ID Application: Company (TEAMID)'). Defaults to '-' (ad-hoc signing) if notarization is not configured.")]
     public string? MacSigningIdentity { get; protected set; }
+
+    /// <summary>Gets the Developer ID Installer identity used to sign macOS PKG installers.</summary>
+    [Parameter("macOS PKG signing identity (e.g. 'Developer ID Installer: Company (TEAMID)').")]
+    public string? MacInstallerSigningIdentity { get; protected set; }
 
     /// <summary>
     /// Gets a value indicating whether macOS notarization should be performed.
@@ -49,6 +54,7 @@ public partial class StageKitBuild
     /// Gets the App Store Connect app-specific password used for macOS notarization with notarytool.
     /// </summary>
     [Parameter("App-specific password used for macOS notarization with notarytool.")]
+    [Secret]
     public string? MacPassword { get; protected set; }
 
     /// <summary>
@@ -329,7 +335,7 @@ public partial class StageKitBuild
     {
         CreateMacOSPackage(context, ApplicationPackagingType.MacOSPkg, ".pkg",
             (appPath, outputPath) => MacPackage.GetPkgCommand(appPath, MacAppBundleOptions.BundleIdentifier,
-                SoftwareVersion, outputPath));
+                SoftwareVersion, outputPath, ResolvedMacInstallerSigningIdentity));
     }
 
     /// <summary>Creates one multi-architecture compressed macOS disk image.</summary>
@@ -346,8 +352,13 @@ public partial class StageKitBuild
     {
         CreateMultiArchMacOSPackage(x64Context, arm64Context, ApplicationPackagingType.MacOSPkg, ".pkg",
             (appPath, outputPath) => MacPackage.GetPkgCommand(appPath, MacAppBundleOptions.BundleIdentifier,
-                SoftwareVersion, outputPath));
+                SoftwareVersion, outputPath, ResolvedMacInstallerSigningIdentity));
     }
+
+    private string? ResolvedMacInstallerSigningIdentity =>
+        !string.IsNullOrWhiteSpace(MacInstallerSigningIdentity)
+            ? MacInstallerSigningIdentity
+            : MacAppBundleOptions.InstallerSigningIdentity;
 
     private void CreateMacOSPackage(PublishRidContext context, ApplicationPackagingType packagingType,
         string extension, Func<AbsolutePath, AbsolutePath, string> createCommand)
@@ -622,6 +633,12 @@ public partial class StageKitBuild
     /// <param name="packagePath">The package file path.</param>
     protected virtual void NotarizeMacOSPackage(AbsolutePath packagePath)
     {
+        if (string.Equals(Path.GetExtension(packagePath), ".pkg", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(ResolvedMacInstallerSigningIdentity))
+        {
+            throw new InvalidOperationException("PKG notarization requires MacInstallerSigningIdentity or MacAppBundleOptions.InstallerSigningIdentity (Developer ID Installer).");
+        }
+
         NotarizeAndStapleArtifact(packagePath, packagePath);
     }
 
@@ -659,9 +676,23 @@ public partial class StageKitBuild
     /// <param name="authenticationArguments">The authentication argument fragment.</param>
     protected virtual void ExecuteNotaryToolSubmit(AbsolutePath submissionPath, string authenticationArguments)
     {
-        using var process = ProcessTasks.StartProcess("xcrun",
-            $"notarytool submit {submissionPath.ToString().QuoteProcessArgument()} {authenticationArguments} --wait");
-        process.AssertWaitForExit().AssertZeroExitCode();
+        // Started directly because the build tooling logs the command line, which contains the password.
+        var startInfo = new ProcessStartInfo("xcrun",
+            $"notarytool submit {submissionPath.ToString().QuoteProcessArgument()} {authenticationArguments} --wait")
+        {
+            UseShellExecute = false,
+        };
+        var result = ProcessHelper.GetProcessOutput(startInfo);
+        var output = $"{result.StandardOutput}\n{result.StandardError}".Trim();
+        if (ResolvedMacPassword is { Length: > 0 } password)
+            output = output.Replace(password, "***", StringComparison.Ordinal);
+        if (output.Length > 0)
+            Log.Information("notarytool: {Output}", output);
+
+        if (!result.Succeeded)
+        {
+            throw new InvalidOperationException($"macOS notarization submission failed (exit code {result.ExitCode}). Verify the credentials and signing configuration.");
+        }
     }
 
     /// <summary>

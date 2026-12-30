@@ -1172,6 +1172,8 @@ public static class ProcessHelper
     /// <remarks>
     /// <p>
     /// Prepends <c>/d /c</c> for <c>cmd.exe</c> on Windows and <c>-c</c> for <c>bash</c> on other operating systems.
+    /// On Windows a single argument is passed verbatim as the command line. With several arguments, those that contain
+    /// whitespace and no quotes are quoted; the others are passed verbatim.
     /// </p>
     /// <p>
     /// When elevation is applied on Linux or macOS the returned instance targets the <c>pkexec</c> or
@@ -1195,11 +1197,20 @@ public static class ProcessHelper
         ArgumentNullException.ThrowIfNull(arguments);
 
         var (name, argumentPrefix) = GetShell();
-        return CreateProcessStartInfo(
-            name,
-            [.. argumentPrefix, .. arguments],
-            requireElevation,
-            isPrivilegedProcess);
+        if (!OperatingSystem.IsWindows())
+        {
+            return CreateProcessStartInfo(name, [.. argumentPrefix, .. arguments], requireElevation, isPrivilegedProcess);
+        }
+
+        string[] parts = [.. arguments];
+        var command = parts.Length == 1
+            ? parts[0]
+            : string.Join(' ', parts.Select(part =>
+                part.Length == 0 || (part.Any(char.IsWhiteSpace) && !part.Contains('"')) ? $"\"{part}\"" : part));
+
+        // Without /s, cmd keeps the outer quotes only when they wrap the path of an executable, so an unquoted path with
+        // spaces still runs, and strips them otherwise, which leaves the quoting inside the command untouched.
+        return CreateProcessStartInfo(name, $"/d /c \"{command}\"", requireElevation, isPrivilegedProcess);
     }
 
     /// <summary>
@@ -1719,18 +1730,22 @@ public static class ProcessHelper
                 {
                     if (!process.HasExited)
                     {
-                        process.Kill(entireProcessTree: true);
+                        try
+                        {
+                            process.Kill(entireProcessTree: true);
+                        }
+                        catch (NotSupportedException)
+                        {
+                            process.Kill();
+                        }
                     }
-                }
-                catch (NotSupportedException)
-                {
-                    if (!process.HasExited)
-                    {
-                        process.Kill();
-                    }
-                }
 
-                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                    await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or AggregateException or NotSupportedException)
+                {
+                    Debug.WriteLine(exception);
+                }
             }
 
             if (cancellationToken.IsCancellationRequested)

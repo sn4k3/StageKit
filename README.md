@@ -598,7 +598,7 @@ var bundlePath = SupportBundleExporter.Export(new SupportBundleOptions
 var asyncBundlePath = await SupportBundleExporter.ExportAsync();
 ```
 
-Apply retention to logs and crash reports:
+Apply retention to logs and crash reports. Log cleanup excludes the crash report JSON file:
 
 ```csharp
 ApplicationRetention.LogRetentionPolicy.MaxAge = TimeSpan.FromDays(14);

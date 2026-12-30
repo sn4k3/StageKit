@@ -215,8 +215,13 @@ public static class EntryApplication
     /// <summary>
     /// Provides lazy initialization for the Snap application ID on Linux systems.
     /// </summary>
-    private static Lazy<string?> LinuxSnapIdLazy = new(() =>
-        OperatingSystem.IsLinux() ? Environment.GetEnvironmentVariable("SNAP") : null);
+    private static readonly Lazy<string?> LinuxSnapIdLazy = new(() =>
+    {
+        if (!OperatingSystem.IsLinux()) return null;
+
+        var instanceName = Environment.GetEnvironmentVariable("SNAP_INSTANCE_NAME");
+        return string.IsNullOrWhiteSpace(instanceName) ? Environment.GetEnvironmentVariable("SNAP_NAME") : instanceName;
+    });
 
 
     /// <summary>
@@ -343,7 +348,7 @@ public static class EntryApplication
         {
             if (!string.IsNullOrWhiteSpace(LinuxAppImagePath)) return ApplicationPackagingType.LinuxAppImage;
             if (!string.IsNullOrWhiteSpace(LinuxFlatpakId)) return ApplicationPackagingType.LinuxFlatpak;
-            if (!string.IsNullOrWhiteSpace(LinuxSnapId)) return ApplicationPackagingType.LinuxSnap;
+            if (!string.IsNullOrWhiteSpace(LinuxSnapId) || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SNAP"))) return ApplicationPackagingType.LinuxSnap;
 
             var applicationFile = AssemblyLocation ?? Environment.ProcessPath ?? AppContext.BaseDirectory;
 

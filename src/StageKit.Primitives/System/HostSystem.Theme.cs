@@ -177,7 +177,7 @@ public static partial class HostSystem
         if (!string.IsNullOrEmpty(gtkTheme) && gtkTheme.Contains("HighContrast", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        var highContrast = GetBoundedProcessOutput("gsettings", ["get", "org.gnome.desktop.interface", "high-contrast"]);
+        var highContrast = GetBoundedProcessOutput("gsettings", ["get", "org.gnome.desktop.a11y.interface", "high-contrast"]);
         return string.Equals(highContrast, "true", StringComparison.OrdinalIgnoreCase);
     }
 

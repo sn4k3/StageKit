@@ -20,15 +20,22 @@ internal static class MacPackage
                $"-ov -format UDZO {outputPath.QuoteShell()}";
     }
 
-    internal static string GetPkgCommand(string appPath, string bundleIdentifier, string version, string outputPath)
+    internal static string GetPkgCommand(string appPath, string bundleIdentifier, string version, string outputPath, string? signingIdentity = null)
     {
         ValidateValue(appPath, nameof(appPath));
         ValidateValue(bundleIdentifier, nameof(bundleIdentifier));
         ValidateValue(version, nameof(version));
         ValidateValue(outputPath, nameof(outputPath));
+        var sign = string.Empty;
+        if (!string.IsNullOrWhiteSpace(signingIdentity))
+        {
+            ValidateValue(signingIdentity, nameof(signingIdentity));
+            sign = $"--sign {signingIdentity.QuoteShell()} ";
+        }
+
         return $"pkgbuild --component {appPath.QuoteShell()} --identifier {bundleIdentifier.QuoteShell()} " +
                $"--version {version.QuoteShell()} --install-location {"/Applications".QuoteShell()} " +
-               outputPath.QuoteShell();
+               sign + outputPath.QuoteShell();
     }
 
     private static void ValidateValue(string value, string parameterName)

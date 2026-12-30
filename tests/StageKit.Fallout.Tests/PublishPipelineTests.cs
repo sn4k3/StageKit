@@ -2036,21 +2036,28 @@ public class PublishPipelineTests
         {
             var firstPath = build.InvokePrepareAppImageTool();
             var secondPath = build.InvokePrepareAppImageTool();
-            var downloadedPath = Path.Combine(cacheDirectory, "appimagetool-x86_64.AppImage");
-            var expectedAppRun = Path.Combine(cacheDirectory, "squashfs-root-x86_64", "AppRun");
+            var downloadedPath = Path.Combine(cacheDirectory, StageKitBuild.AppImageToolVersion, "appimagetool-x86_64.AppImage");
+            var expectedAppRun = Path.Combine(cacheDirectory, StageKitBuild.AppImageToolVersion, "squashfs-root-x86_64", "AppRun");
 
             Assert.Equal(expectedAppRun, firstPath);
             Assert.Equal(expectedAppRun, secondPath);
             Assert.Equal(
-                ["https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"],
+                ["https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"],
                 build.DownloadUrls);
             Assert.Equal([downloadedPath], build.DownloadDestinations);
             Assert.Equal([$"'{downloadedPath}' --appimage-extract"], build.ShellCommands);
             var extractionDirectory = Assert.Single(build.ShellWorkingDirectories);
-            Assert.Equal(cacheDirectory, Path.GetDirectoryName(extractionDirectory));
+            Assert.Equal(Path.Combine(cacheDirectory, StageKitBuild.AppImageToolVersion), Path.GetDirectoryName(extractionDirectory));
             Assert.StartsWith("extract-", Path.GetFileName(extractionDirectory), StringComparison.Ordinal);
             Assert.False(Directory.Exists(extractionDirectory));
             Assert.Equal(["linux-warning"], build.Calls);
+
+            File.WriteAllText(downloadedPath, "modified");
+            var failure = Assert.Throws<InvalidDataException>(() => build.InvokePrepareAppImageTool());
+            Assert.Contains("SHA-256", failure.Message, StringComparison.Ordinal);
+            Assert.False(File.Exists(downloadedPath));
+            Assert.False(File.Exists(expectedAppRun));
+            Assert.Single(build.ShellCommands);
         }
         finally
         {
@@ -2558,7 +2565,7 @@ public class PublishPipelineTests
             build.InvokeCreateLinuxAppImage(
                 CreateContext(build, "linux-x64", publishDirectory), "x86_64");
 
-            var extractedAppRun = Path.Combine(cacheDirectory, "squashfs-root-x86_64", "AppRun");
+            var extractedAppRun = Path.Combine(cacheDirectory, StageKitBuild.AppImageToolVersion, "squashfs-root-x86_64", "AppRun");
             var appDirPath = build.ShellWorkingDirectories[1];
             Assert.Equal("image", File.ReadAllText(outputPath));
             Assert.Equal(
@@ -2570,7 +2577,7 @@ public class PublishPipelineTests
             Assert.True(build.FinalOutputExistedWhenBuildStarted);
             Assert.False(Directory.Exists(appDirPath));
             Assert.False(File.Exists(temporaryOutputPath));
-            Assert.True(File.Exists(Path.Combine(cacheDirectory, "appimagetool-x86_64.AppImage")));
+            Assert.True(File.Exists(Path.Combine(cacheDirectory, StageKitBuild.AppImageToolVersion, "appimagetool-x86_64.AppImage")));
             Assert.True(File.Exists(extractedAppRun));
         }
         finally
@@ -2671,8 +2678,8 @@ public class PublishPipelineTests
             Assert.Equal(temporaryOutputPath, exception.FileName);
             Assert.True(build.AppDirExistedDuringBuild);
             Assert.False(Directory.Exists(build.ShellWorkingDirectories[1]));
-            Assert.True(File.Exists(Path.Combine(cacheDirectory, "appimagetool-aarch64.AppImage")));
-            Assert.True(File.Exists(Path.Combine(cacheDirectory, "squashfs-root-aarch64", "AppRun")));
+            Assert.True(File.Exists(Path.Combine(cacheDirectory, StageKitBuild.AppImageToolVersion, "appimagetool-aarch64.AppImage")));
+            Assert.True(File.Exists(Path.Combine(cacheDirectory, StageKitBuild.AppImageToolVersion, "squashfs-root-aarch64", "AppRun")));
             Assert.Equal("stable", File.ReadAllText(outputPath));
             Assert.False(File.Exists(temporaryOutputPath));
         }
@@ -2902,9 +2909,9 @@ public class PublishPipelineTests
         {
             var appRun = build.InvokePrepareAppImageTool();
 
-            Assert.Equal(Path.Combine(rootDirectory, "squashfs-root-aarch64", "AppRun"), appRun);
+            Assert.Equal(Path.Combine(rootDirectory, StageKitBuild.AppImageToolVersion, "squashfs-root-aarch64", "AppRun"), appRun);
             Assert.Equal(
-                ["https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage"],
+                ["https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage"],
                 build.DownloadUrls);
         }
         finally
@@ -2920,10 +2927,10 @@ public class PublishPipelineTests
     public void PrepareAppImageTool_CachedExtractionMissingAppRun_RebuildsValidCache()
     {
         var rootDirectory = Path.Combine(Path.GetTempPath(), $"stagekit-{Guid.NewGuid():N}");
-        var extractedDirectory = Path.Combine(rootDirectory, "squashfs-root-x86_64");
+        var extractedDirectory = Path.Combine(rootDirectory, StageKitBuild.AppImageToolVersion, "squashfs-root-x86_64");
         Directory.CreateDirectory(extractedDirectory);
         File.WriteAllText(Path.Combine(extractedDirectory, "stale.txt"), "stale");
-        File.WriteAllText(Path.Combine(rootDirectory, "appimagetool-x86_64.AppImage"), "tool");
+        File.WriteAllText(Path.Combine(rootDirectory, StageKitBuild.AppImageToolVersion, "appimagetool-x86_64.AppImage"), "appimagetool");
         var build = new TestBuild
         {
             TestAppImageToolCacheDirectory = rootDirectory,
@@ -2940,7 +2947,7 @@ public class PublishPipelineTests
             Assert.False(File.Exists(Path.Combine(extractedDirectory, "stale.txt")));
             Assert.Empty(build.DownloadUrls);
             Assert.Equal(
-                [$"'{Path.Combine(rootDirectory, "appimagetool-x86_64.AppImage")}' --appimage-extract"],
+                [$"'{Path.Combine(rootDirectory, StageKitBuild.AppImageToolVersion, "appimagetool-x86_64.AppImage")}' --appimage-extract"],
                 build.ShellCommands);
         }
         finally
@@ -2956,7 +2963,7 @@ public class PublishPipelineTests
     public void PrepareAppImageTool_ExtractionMissingAppRun_CleansInvalidOutputAndAllowsRetry()
     {
         var rootDirectory = Path.Combine(Path.GetTempPath(), $"stagekit-{Guid.NewGuid():N}");
-        var extractedDirectory = Path.Combine(rootDirectory, "squashfs-root-x86_64");
+        var extractedDirectory = Path.Combine(rootDirectory, StageKitBuild.AppImageToolVersion, "squashfs-root-x86_64");
         var extractionOutput = Path.Combine(rootDirectory, "squashfs-root");
         var build = new TestBuild
         {
@@ -2995,8 +3002,8 @@ public class PublishPipelineTests
     public void PrepareAppImageTool_CachePathTypeCollisions_RemovesEntriesAndRebuilds()
     {
         var rootDirectory = Path.Combine(Path.GetTempPath(), $"stagekit-{Guid.NewGuid():N}");
-        var downloadedPath = Path.Combine(rootDirectory, "appimagetool-x86_64.AppImage");
-        var extractedPath = Path.Combine(rootDirectory, "squashfs-root-x86_64");
+        var downloadedPath = Path.Combine(rootDirectory, StageKitBuild.AppImageToolVersion, "appimagetool-x86_64.AppImage");
+        var extractedPath = Path.Combine(rootDirectory, StageKitBuild.AppImageToolVersion, "squashfs-root-x86_64");
         Directory.CreateDirectory(downloadedPath);
         File.WriteAllText(Path.Combine(downloadedPath, "stale.txt"), "stale");
         File.WriteAllText(extractedPath, "invalid-cache-file");
@@ -3044,7 +3051,7 @@ public class PublishPipelineTests
         {
             Assert.Throws<InvalidOperationException>(() => build.InvokePrepareAppImageTool());
 
-            Assert.False(File.Exists(Path.Combine(rootDirectory, "appimagetool-x86_64.AppImage")));
+            Assert.False(File.Exists(Path.Combine(rootDirectory, StageKitBuild.AppImageToolVersion, "appimagetool-x86_64.AppImage")));
             Assert.Empty(build.ShellCommands);
         }
         finally
@@ -4308,6 +4315,9 @@ public class PublishPipelineTests
         protected override Architecture HostArchitecture => TestHostArchitecture;
 
         protected override AbsolutePath AppImageToolCacheDirectory => TestAppImageToolCacheDirectory;
+
+        internal override string GetAppImageToolSha256(string architecture) =>
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("appimagetool"u8));
 
         protected override AbsolutePath AppImageStagingDirectory => TestAppImageStagingDirectory;
 

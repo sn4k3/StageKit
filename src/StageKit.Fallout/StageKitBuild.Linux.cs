@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Fallout.Common;
 using Fallout.Common.IO;
 using Serilog;
@@ -619,6 +620,17 @@ public partial class StageKitBuild
             $"{nameof(LinuxAppBundleOptions)}.{nameof(LinuxAppBundleOptions.ApplicationId)}");
     }
 
+    internal const string AppImageToolVersion = "1.9.1";
+
+    internal virtual string GetAppImageToolSha256(string architecture) => architecture switch
+    {
+        "x86_64" => "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0",
+        "aarch64" => "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158",
+        "armhf" => "42b61cba5495d8aaf418a5c9a015a49b85ad92efabcbd3c341f1540440e4e23d",
+        "i686" => "7ad9ff47c203aae0149b18f6df9e3018b2e2f470ea644a0413e3ded39e9e3bdb",
+        _ => throw new ArgumentOutOfRangeException(nameof(architecture))
+    };
+
     /// <summary>
     /// Downloads and extracts the appimagetool executable for the current host architecture.
     /// </summary>
@@ -632,36 +644,22 @@ public partial class StageKitBuild
             _ => throw new InvalidOperationException(
                 $"Host architecture '{HostArchitecture}' is not supported by appimagetool.")
         };
-        var cacheDirectory = AppImageToolCacheDirectory;
+        var cacheDirectory = AppImageToolCacheDirectory / AppImageToolVersion;
         var downloadedPath = cacheDirectory / $"appimagetool-{hostArchitecture}.AppImage";
         var extractedPath = cacheDirectory / $"squashfs-root-{hostArchitecture}";
         var extractedAppRun = extractedPath / "AppRun";
 
         cacheDirectory.CreateDirectory();
-        if (extractedPath.DirectoryExists() && extractedAppRun.FileExists())
+        var wasCached = downloadedPath.FileExists();
+        if (!wasCached)
         {
-            UnixSystem.SetUnix755Executable(extractedAppRun);
-            return extractedAppRun;
-        }
-
-        DeleteFileSystemEntry(extractedPath);
-
-        downloadedPath.DeleteDirectory();
-
-        var downloadedNow = false;
-        if (!downloadedPath.FileExists())
-        {
+            DeleteFileSystemEntry(extractedPath);
+            downloadedPath.DeleteDirectory();
             var url =
-                $"{LinuxAppBundle.AppImageToolRepositoryUrl}/releases/download/continuous/appimagetool-{hostArchitecture}.AppImage";
+                $"{LinuxAppBundle.AppImageToolRepositoryUrl}/releases/download/{AppImageToolVersion}/appimagetool-{hostArchitecture}.AppImage";
             try
             {
                 DownloadFile(url, downloadedPath);
-                if (!downloadedPath.FileExists())
-                    throw new FileNotFoundException($"Downloaded appimagetool '{downloadedPath}' does not exist.",
-                        downloadedPath);
-
-                UnixSystem.SetUnix755Executable(downloadedPath);
-                downloadedNow = true;
             }
             catch
             {
@@ -670,8 +668,25 @@ public partial class StageKitBuild
             }
         }
 
-        if (!downloadedNow)
-            UnixSystem.SetUnix755Executable(downloadedPath);
+        string actualHash;
+        using (var stream = File.OpenRead(downloadedPath))
+            actualHash = Convert.ToHexString(SHA256.HashData(stream));
+
+        if (!string.Equals(actualHash, GetAppImageToolSha256(hostArchitecture), StringComparison.OrdinalIgnoreCase))
+        {
+            DeleteFileSystemEntry(downloadedPath);
+            DeleteFileSystemEntry(extractedPath);
+            throw new InvalidDataException($"SHA-256 verification failed for appimagetool {AppImageToolVersion} ({hostArchitecture}).");
+        }
+
+        if (wasCached && extractedAppRun.FileExists())
+        {
+            UnixSystem.SetUnix755Executable(extractedAppRun);
+            return extractedAppRun;
+        }
+
+        DeleteFileSystemEntry(extractedPath);
+        UnixSystem.SetUnix755Executable(downloadedPath);
 
         if (!IsFuseAvailable)
             WarnFuseUnavailable();

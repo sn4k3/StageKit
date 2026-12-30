@@ -128,6 +128,10 @@ public class MacAppBundleOptions
     /// <value>The code-signing identity, or <see langword="null"/> to use <see cref="StageKitBuild.MacSigningIdentity"/>.</value>
     public string? SigningIdentity { get; set; }
 
+    /// <summary>Gets or sets the Developer ID Installer identity used to sign macOS PKG installers.</summary>
+    /// <value>When omitted, uses <see cref="StageKitBuild.MacInstallerSigningIdentity"/> if configured.</value>
+    public string? InstallerSigningIdentity { get; set; }
+
     /// <summary>
     /// Gets or sets the keychain profile name used for macOS notarization.
     /// </summary>

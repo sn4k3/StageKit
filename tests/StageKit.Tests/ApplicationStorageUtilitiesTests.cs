@@ -579,6 +579,33 @@ public sealed class ApplicationStorageUtilitiesTests
     }
 
     [Fact]
+    public void ApplicationRetention_ApplyLogRetention_LeavesCrashReportsForTheirOwnPolicy()
+    {
+        using var temp = new TemporaryDirectory(prefix: "stagekit-retention");
+        var originalProfile = ApplicationKit.ProfilePath;
+        try
+        {
+            ApplicationKit.ProfilePath = temp.DirectoryPath;
+            Directory.CreateDirectory(ApplicationKit.LogsPath);
+            var crashReportPath = Path.Combine(ApplicationKit.LogsPath, CrashReportsFile.CrashReportsFileName);
+            var logPath = Path.Combine(ApplicationKit.LogsPath, "old.log");
+            File.WriteAllText(crashReportPath, "{}");
+            File.WriteAllText(logPath, "old");
+            var old = DateTime.UtcNow.AddDays(-31);
+            File.SetLastWriteTimeUtc(crashReportPath, old);
+            File.SetLastWriteTimeUtc(logPath, old);
+
+            Assert.Equal(1, ApplicationRetention.ApplyLogRetention().DeletedCount);
+            Assert.False(File.Exists(logPath));
+            Assert.True(File.Exists(crashReportPath));
+        }
+        finally
+        {
+            ApplicationKit.ProfilePath = originalProfile;
+        }
+    }
+
+    [Fact]
     public void ApplicationRetention_ApplyFileRetention_RejectsInvalidLimits()
     {
         var directoryPath = CreateTempDirectory();

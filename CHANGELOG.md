@@ -19,6 +19,18 @@
   than 15 characters
 - Fix Updatum not closing running instances on Windows when the executable was renamed
 - Document that `SafeFileStream` commits partial content when an exception leaves the `using` block, and how to avoid it
+- Redact Fallout notarization passwords from build output and support Developer ID Installer signing for macOS PKGs
+- Preserve existing user files when generated portable installers replace an installation, and restore the old directory
+  when replacement fails
+- Refuse to overwrite registered MSI installations, preserve expandable Windows PATH entries, and guard portable uninstall
+- Replace macOS app bundles without leaving stale files, and report when no release versions are available
+- Preserve Windows shell quoting, handle UTF-8 batch paths and drive roots, and retain cancellation when process termination fails
+- Fix Snap application IDs, symbolic Unix modes, GNOME high contrast, drive path matching, and single-quoted os-release values
+- Pass URLs through Linux desktop entries and read changelogs with top-level version headings
+- Use SemVer prerelease precedence in Updatum and narrow Unix process matching during updates
+- Pin and verify appimagetool downloads, including cached downloads
+- Use increasing time-based crash IDs, show GC collection counts, and exclude the crash report file from log cleanup
+
 # v0.5.2 (24/12/2026)
 
 - Fix Windows installers losing files on downgrades, or on upgrades when an installed file has a higher version than the

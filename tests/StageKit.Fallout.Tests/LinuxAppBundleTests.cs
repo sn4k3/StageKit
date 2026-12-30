@@ -48,7 +48,7 @@ public class LinuxAppBundleTests
         Assert.Contains("Categories=Utility;Development;", desktopEntry, StringComparison.Ordinal);
         Assert.Contains("Keywords=bundle;cross platform;", desktopEntry, StringComparison.Ordinal);
         Assert.Contains("Icon=example-icon", desktopEntry, StringComparison.Ordinal);
-        Assert.Contains("Exec=\"Example Tool\" %F", desktopEntry, StringComparison.Ordinal);
+        Assert.Contains("Exec=\"Example Tool\" %U", desktopEntry, StringComparison.Ordinal);
         Assert.Contains("Terminal=true", desktopEntry, StringComparison.Ordinal);
         Assert.DoesNotContain("SingleMainWindow=", desktopEntry, StringComparison.Ordinal);
         Assert.Contains(

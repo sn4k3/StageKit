@@ -279,6 +279,11 @@ public class MacOSNotarizationTests
 
         var build = new TestMacOSBuild();
         build.SetMacKeychainProfile("profile1");
+        var exception = Assert.Throws<InvalidOperationException>(() => build.InvokeNotarizeMacOSPackage(pkgPath));
+        Assert.Contains("MacInstallerSigningIdentity", exception.Message, StringComparison.Ordinal);
+        Assert.Empty(build.NotaryToolSubmitCalls);
+
+        build.TestMacAppBundleOptions.InstallerSigningIdentity = "Developer ID Installer: Contoso";
         build.InvokeNotarizeMacOSPackage(pkgPath);
 
         Assert.Single(build.NotaryToolSubmitCalls);
@@ -286,6 +291,21 @@ public class MacOSNotarizationTests
         Assert.Equal("--keychain-profile \"profile1\"", build.NotaryToolSubmitCalls[0].AuthArgs);
         Assert.Single(build.StaplerCalls);
         Assert.Equal(pkgPath, build.StaplerCalls[0]);
+    }
+
+    [Fact]
+    public void PrintVariables_RedactsParameterAndOptionsPasswords()
+    {
+        var build = new TestMacOSBuild();
+        build.SetMacPassword("parameter-secret");
+        build.TestMacAppBundleOptions.Password = "option-secret";
+
+        var variables = build.InvokeGetPrintVariables();
+
+        Assert.Equal("***", variables[nameof(StageKitBuild.MacPassword)]);
+        Assert.Contains("\"Password\":\"***\"", variables[nameof(StageKitBuild.MacAppBundleOptions)], StringComparison.Ordinal);
+        Assert.DoesNotContain(variables.Values, value => value.Contains("parameter-secret", StringComparison.Ordinal) ||
+            value.Contains("option-secret", StringComparison.Ordinal));
     }
 
     private sealed class TestMacOSBuild : StageKitBuild
@@ -321,6 +341,7 @@ public class MacOSNotarizationTests
             MacApiIssuerId = issuerId;
         }
 
+        public IReadOnlyDictionary<string, string> InvokeGetPrintVariables() => GetPrintVariables();
         public bool InvokeHasMacNotarizationCredentials() => HasMacNotarizationCredentials;
         public bool InvokeShouldNotarizeMacOS() => ShouldNotarizeMacOS;
         public string InvokeGetNotaryToolAuthenticationArguments() => GetNotaryToolAuthenticationArguments();

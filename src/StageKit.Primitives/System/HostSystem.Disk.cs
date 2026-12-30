@@ -176,6 +176,13 @@ public static partial class HostSystem
         return false;
     }
 
+    internal static bool IsPathWithinDrive(string fullPath, string root)
+    {
+        return fullPath.StartsWith(root, HostStringComparison) &&
+               (fullPath.Length == root.Length || Path.EndsInDirectorySeparator(root) ||
+                fullPath[root.Length] == Path.DirectorySeparatorChar || fullPath[root.Length] == Path.AltDirectorySeparatorChar);
+    }
+
     private static DriveInfo? FindMatchingDrive(string fullPath)
     {
         try
@@ -188,7 +195,7 @@ public static partial class HostSystem
             {
                 if (!drive.IsReady) continue;
                 var root = drive.RootDirectory.FullName;
-                if (fullPath.StartsWith(root, HostStringComparison) && root.Length > bestLength)
+                if (IsPathWithinDrive(fullPath, root) && root.Length > bestLength)
                 {
                     bestMatch = drive;
                     bestLength = root.Length;

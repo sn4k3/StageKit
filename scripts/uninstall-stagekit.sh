@@ -80,12 +80,27 @@ remove_elevated_path() {
   fi
 }
 
+remove_portable_directory() {
+  local path="$1" description="$2" executable_path
+  [ -e "$path" ] || [ -L "$path" ] || return 0
+  if [ ! -d "$path" ] || [ -L "$path" ] ||
+     ! executable_path="$(find "$path" -type f -name "$EXECUTABLE_NAME" -print -quit)" ||
+     [ -z "$executable_path" ]; then
+    mark_failed "$description at $path (missing ${EXECUTABLE_NAME})"
+    return 1
+  fi
+  remove_path "$path" "$description"
+}
+
 uninstall_portable() {
-  remove_path "${XDG_DATA_HOME:-$HOME/.local/share}/${APPLICATION_SLUG}" \
-    'Portable installation'
-  remove_path "$HOME/.local/bin/$EXECUTABLE_NAME" 'Portable launcher'
+  local custom_path
   if [ -n "$PORTABLE_PARENT" ]; then
-    remove_path "${PORTABLE_PARENT%/}/${APPLICATION_NAME}" 'custom Portable extraction'
+    custom_path="${PORTABLE_PARENT%/}/${APPLICATION_NAME}"
+    case "$custom_path" in /*) ;; *) custom_path="$PWD/$custom_path" ;; esac
+    remove_portable_directory "$custom_path" 'custom Portable extraction'
+  fi
+  if remove_portable_directory "${XDG_DATA_HOME:-$HOME/.local/share}/${APPLICATION_SLUG}" 'Portable installation'; then
+    remove_path "$HOME/.local/bin/$EXECUTABLE_NAME" 'Portable launcher'
   fi
 }
 

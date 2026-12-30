@@ -170,6 +170,7 @@ and let the process launcher handle quoting.
 preferred package-selection order: platform-native packages come first, generic bundles follow, and Portable is the
 final fallback. Consumers such as Fallout's generated installer preserve this order.
 
+`EntryApplication.LinuxSnapId` uses `SNAP_INSTANCE_NAME`, with `SNAP_NAME` as a fallback.
 Runtime detection checks the standard AppImage, Flatpak, Snap, and macOS bundle markers first, then reads the
 `build-runtime.json` manifest emitted by Fallout when it is available. This manifest enables detection of DEB, RPM, Arch
 Linux, Snap, Windows Installer, DMG, and PKG packaging. Applications without a marker or manifest report

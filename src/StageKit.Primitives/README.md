@@ -315,7 +315,7 @@ await File.WriteAllTextAsync(file.FilePath, json);
 file.Keep();
 ```
 
-Use `ShellScriptFile` to build and run a `.bat` or `.sh` file. It is a `TextWriter`, so the whole `Write`/`WriteLine`
+Use `ShellScriptFile` to build and run a `.bat` or `.sh` file. Windows scripts use UTF-8 and CRLF by default, and Unix scripts use LF. It is a `TextWriter`, so the whole `Write`/`WriteLine`
 family and anything that writes into a `TextWriter` can compose the script. Execution uses the platform shell and
 returns the exit code, standard output, and standard error as a `ProcessOutput`:
 
@@ -492,7 +492,8 @@ Unix `Signal` that terminated the process (reported on .NET 11 only). On .NET 11
 converts a `Process.RunAndCaptureText(...)` result.
 
 Pass an `IEnumerable<string>` to `CreateShellProcessStartInfo(...)` to supply the command plus additional shell
-arguments. The factory prepends `/d /c` on Windows or `-c` elsewhere.
+arguments. The factory prepends `/d /c` on Windows or `-c` elsewhere. On Windows, additional arguments that contain
+whitespace and no quotes are quoted.
 
 Use `CreateShellScriptProcessStartInfo(...)` to run a script *file*. It passes the path as a discrete argument instead
 of embedding it in a shell command string, so a path containing spaces survives; `bash -c` would word-split it apart:
@@ -506,7 +507,7 @@ int exitCode = await ProcessHelper.StartProcessAsync(startInfo, waitForCompletio
 
 On Unix the script runs under `bash`, which reads the file directly and ignores its shebang. Windows still routes
 through
-`cmd /d /c`, because a batch file cannot be launched without a command interpreter.
+`cmd /d /s /c`, because a batch file cannot be launched without a command interpreter.
 
 ### Detecting a denied elevation
 
@@ -558,8 +559,8 @@ if (output.IsExitCodeElevationDenied()) { /* also covers the macOS prompt, via s
 The `Process` overload reads `ExitCode`, so it throws `InvalidOperationException` when the process has not exited, and
 it inherits the macOS limitation. The `ProcessOutput` overload has the standard error available and does not.
 
-Run shell syntax through `cmd /d /c` on Windows or `bash -c` elsewhere, and use the output helpers when the exit code
-and both redirected streams are needed. Output helpers also accept `requireElevation`; Linux and macOS capture through
+Run shell syntax through `cmd /d /c` on Windows or `bash -c` elsewhere. On Windows the command text retains its shell
+quoting. Use the output helpers when the exit code and both redirected streams are needed. Output helpers also accept `requireElevation`; Linux and macOS capture through
 their elevation wrappers, while non-privileged Windows `runas` capture returns exit code `-1` because that API cannot
 redirect the elevated child streams:
 

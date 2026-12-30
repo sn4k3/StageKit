@@ -33,7 +33,7 @@ public static class UnixSystem
     /// </summary>
     /// <param name="filePath">The file path.</param>
     /// <param name="value">The permission value (e.g., "755", "644", "u+rwx").</param>
-    /// <param name="currentMode">The current Unix file mode.</param>
+    /// <param name="currentMode">The starting mode for symbolic permissions. <see cref="UnixFileMode.None"/> reads the file's current mode.</param>
     public static void SetUnixPermissions(string filePath, string value, UnixFileMode currentMode = UnixFileMode.None)
     {
         if (OperatingSystem.IsWindows())
@@ -86,6 +86,9 @@ public static class UnixSystem
             };
         }
 
+        if (currentMode == UnixFileMode.None)
+            currentMode = File.GetUnixFileMode(filePath);
+
         if (operation == '=')
         {
             var clear = UnixFileMode.None;
@@ -119,7 +122,7 @@ public static class UnixSystem
     /// <param name="filePath">The path to the file.</param>
     /// <param name="value">The permission value (e.g., "755", "644", "u+rwx").</param>
     /// <exception cref="ArgumentException"></exception>
-    /// <remarks>This method is a wrapper around the SetUnixPermissions method which gets the current Unix file mode before applying the changes.</remarks>
+    /// <remarks>This method is a wrapper around the SetUnixPermissions method which uses the file's current mode for symbolic changes.</remarks>
     public static void ChangeUnixPermissions(string filePath, string value)
     {
         if (OperatingSystem.IsWindows())
@@ -128,6 +131,6 @@ public static class UnixSystem
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
         
-        SetUnixPermissions(filePath, value, File.GetUnixFileMode(filePath));
+        SetUnixPermissions(filePath, value);
     }
 }

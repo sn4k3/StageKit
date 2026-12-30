@@ -220,7 +220,7 @@ list_versions() {
     fi
 
     page_versions="$(printf '%s\n' "$releases_json" |
-      grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' |
+      { grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' || [ "$?" -eq 1 ]; } |
       sed 's/^"tag_name"[[:space:]]*:[[:space:]]*"//; s/"$//')"
     [ -n "$page_versions" ] || break
     if [ -n "$versions" ]; then
@@ -413,31 +413,78 @@ select_package() {
   return 1
 }
 
-install_portable() {
+copy_missing_portable_files() {
+  local source="$1" destination="$2" entry target
+  for entry in "$source"/.[!.]* "$source"/..?* "$source"/*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    target="$destination/${entry##*/}"
+    if [ ! -e "$target" ] && [ ! -L "$target" ]; then
+      cp -a -- "$entry" "$target" || return 1
+    elif [ -d "$entry" ] && [ ! -L "$entry" ]; then
+      [ -d "$target" ] && [ ! -L "$target" ] || return 1
+      copy_missing_portable_files "$entry" "$target" || return 1
+    fi
+  done
+}
+
+install_portable() (
   command_exists unzip || fail 'unzip is required to install the portable archive.'
-  local destination
-  local executable_path
+  local destination parent leaf work staged backup executable_path relative_executable existing_entry
   if [ "$FORCE_PORTABLE" = 'true' ]; then
     destination="${PORTABLE_PARENT%/}/${APPLICATION_NAME}"
   else
     destination="${XDG_DATA_HOME:-$HOME/.local/share}/${APPLICATION_SLUG}"
   fi
-  rm -rf "${destination}.new"
-  mkdir -p "${destination}.new"
-  unzip -q "$ASSET_FILE" -d "${destination}.new"
-  executable_path="$(find "${destination}.new" -type f -name "$EXECUTABLE_NAME" -print -quit)"
+  case "$destination" in /*) ;; *) destination="$PWD/$destination" ;; esac
+  parent="${destination%/*}/"
+  leaf="${destination##*/}"
+  mkdir -p -- "$parent"
+  work="$(mktemp -d "${destination}.install.XXXXXX")"
+  staged="$work/new/$leaf"
+  backup="$work/previous/$leaf"
+  trap 'if [ ! -e "$backup" ] && [ ! -L "$backup" ]; then rm -rf -- "$work"; fi' EXIT
+  mkdir -p -- "$staged" "$work/previous"
+  unzip -q "$ASSET_FILE" -d "$staged"
+  executable_path="$(find "$staged" -type f -name "$EXECUTABLE_NAME" -print -quit)"
   [ -n "$executable_path" ] || fail "The archive does not contain ${EXECUTABLE_NAME}."
-  chmod +x "$executable_path"
-  rm -rf "$destination"
-  mv "${destination}.new" "$destination"
+  relative_executable="${executable_path#"$staged/"}"
+  chmod +x -- "$executable_path"
+
+  if [ -e "$destination" ] || [ -L "$destination" ]; then
+    [ -d "$destination" ] && [ ! -L "$destination" ] ||
+      fail "Portable destination is not a regular directory: $destination"
+    existing_entry="$(find "$destination" -mindepth 1 -maxdepth 1 -print -quit)"
+    if [ -n "$existing_entry" ] && [ ! -f "$destination/$relative_executable" ]; then
+      fail "Portable destination is not a previous installation of ${APPLICATION_NAME}: $destination"
+    fi
+  fi
+
+  kill_running_instances
+  if [ -d "$destination" ]; then
+    mv -- "$destination" "$work/previous/" || fail "Could not move the existing installation: $destination"
+  fi
+  # Move into the parent by basename so a concurrent destination cannot become a nesting target.
+  if ! mv -n -- "$staged" "$parent" || [ -e "$staged" ]; then
+    if [ -d "$backup" ]; then
+      if ! mv -n -- "$backup" "$parent" || [ -e "$backup" ]; then
+        fail "Could not restore the previous installation. It is saved at $backup."
+      fi
+    fi
+    fail "Could not replace the installation: $destination"
+  fi
+  if [ -d "$backup" ]; then
+    copy_missing_portable_files "$backup" "$destination" ||
+      fail "Could not restore all existing files. The previous installation is saved at $backup."
+    rm -rf -- "$backup" ||
+      fail "Could not clean up the previous installation at $backup."
+  fi
   if [ "$FORCE_PORTABLE" = 'true' ]; then
     printf 'Extracted %s to %s.\n' "$APPLICATION_NAME" "$destination"
-    return
+  else
+    mkdir -p "$HOME/.local/bin"
+    ln -sfn "$destination/$relative_executable" "$HOME/.local/bin/$EXECUTABLE_NAME"
   fi
-  mkdir -p "$HOME/.local/bin"
-  executable_path="$(find "$destination" -type f -name "$EXECUTABLE_NAME" -print -quit)"
-  ln -sfn "$executable_path" "$HOME/.local/bin/$EXECUTABLE_NAME"
-}
+)
 
 install_single_file() {
   mkdir -p "$HOME/.local/bin"
@@ -476,15 +523,39 @@ install_arch() {
 }
 
 copy_macos_application() {
-  local app_path="$1"
-  [ -d "$app_path" ] || fail "The package does not contain ${APPLICATION_NAME}.app."
-  if [ -w /Applications ]; then
-    ditto "$app_path" "/Applications/${APPLICATION_NAME}.app"
-    xattr -dr com.apple.quarantine "/Applications/${APPLICATION_NAME}.app" 2>/dev/null || true
-  else
-    run_elevated ditto "$app_path" "/Applications/${APPLICATION_NAME}.app"
-    run_elevated xattr -dr com.apple.quarantine "/Applications/${APPLICATION_NAME}.app" 2>/dev/null || true
+  local app_path="$1" leaf="${APPLICATION_NAME}.app"
+  local destination="/Applications/$leaf" runner=command work staged backup
+  [ -d "$app_path" ] || fail "The package does not contain $leaf."
+  if [ ! -w /Applications ]; then
+    runner=run_elevated
   fi
+
+  work="$("$runner" mktemp -d "${destination}.install.XXXXXX")"
+  staged="$work/new/$leaf"
+  backup="$work/previous/$leaf"
+  "$runner" mkdir -p -- "$work/new" "$work/previous"
+  if ! "$runner" ditto "$app_path" "$staged"; then
+    "$runner" rm -rf -- "$work"
+    fail "Could not copy the application bundle: $app_path"
+  fi
+  if [ -e "$destination" ] || [ -L "$destination" ]; then
+    if ! "$runner" mv -- "$destination" "$work/previous/"; then
+      "$runner" rm -rf -- "$work"
+      fail "Could not move the existing application bundle: $destination"
+    fi
+  fi
+  if ! "$runner" mv -n -- "$staged" /Applications/ || "$runner" test -e "$staged"; then
+    if "$runner" test -e "$backup" || "$runner" test -L "$backup"; then
+      if ! "$runner" mv -n -- "$backup" /Applications/ ||
+         "$runner" test -e "$backup" || "$runner" test -L "$backup"; then
+        fail "Could not restore the previous application bundle. It is saved at $backup."
+      fi
+    fi
+    "$runner" rm -rf -- "$work"
+    fail "Could not replace the application bundle: $destination"
+  fi
+  "$runner" xattr -dr com.apple.quarantine "$destination" 2>/dev/null || true
+  "$runner" rm -rf -- "$work"
 }
 
 install_macos_app_bundle() {
@@ -600,7 +671,9 @@ ASSET_FILE="$TEMP_DIRECTORY/$ASSET_NAME"
 
 printf 'Downloading %s (%s)...\n' "$APPLICATION_NAME" "$SELECTED_PACKAGE_TYPE"
 download_file "$SELECTED_ASSET_URL" "$ASSET_FILE"
-kill_running_instances
+if [ "$SELECTED_PACKAGE_TYPE" != 'portable' ]; then
+  kill_running_instances
+fi
 install_selected_package
 printf '%s was installed successfully.\n' "$APPLICATION_NAME"
 case "$SELECTED_PACKAGE_TYPE" in

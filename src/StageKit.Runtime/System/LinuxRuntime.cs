@@ -135,6 +135,10 @@ public static class LinuxRuntime
             {
                 value = value[1..^1].Replace("\\\"", "\"").Replace("\\\\", "\\");
             }
+            else if (value is ['\'', _, ..] && value[^1] == '\'')
+            {
+                value = value[1..^1];
+            }
 
             values[key] = value;
         }

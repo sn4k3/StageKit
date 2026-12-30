@@ -394,6 +394,41 @@ public sealed class UpdatumManagerTests
     }
 
     [Fact]
+    public void SelectReleasesAhead_UsesSemVerPrecedenceAndIgnoresBuildMetadata()
+    {
+        using var manager = CreateManager();
+        manager.AllowPreReleases = true;
+        var asset = CreateAsset("app.zip", "https://example.test/app.zip", 1);
+        var selected = manager.SelectReleasesAhead(
+        [
+            CreateRelease([asset], "v1.2.0-beta.2+other"),
+            CreateRelease([asset], "v1.2.0-beta.10", prerelease: true),
+            CreateRelease([asset], "v1.2.0-beta.1", prerelease: true),
+            CreateRelease([asset], "v1.2.0+build"),
+            CreateRelease([asset], "v1.2.0-beta.next", prerelease: true),
+            CreateRelease([asset], "v1.1.9")
+        ], ReleaseVersion.Parse("1.2.0-beta.2+current")!);
+
+        Assert.Equal(["v1.2.0+build", "v1.2.0-beta.next", "v1.2.0-beta.10"],
+            selected.Select(release => release.TagName));
+    }
+
+    [Theory]
+    [InlineData("1.2.0", "1.2.0-beta+sha", true)]
+    [InlineData("1.2.0.0", "1.2.0-beta", true)]
+    [InlineData("1.2.0", "1.2.0+sha", false)]
+    [InlineData("2.0.0", "1.0.0-beta", false)]
+    [InlineData("1.2.0", null, false)]
+    public void ReleaseVersion_FromCurrent_UsesInformationalSuffixOnlyForTheSameNumber(
+        string current, string? informational, bool isPrerelease)
+    {
+        var version = ReleaseVersion.FromCurrent(Version.Parse(current), informational);
+
+        Assert.Equal(isPrerelease, version.CompareTo(ReleaseVersion.Parse(current)) < 0);
+        Assert.Equal(0, version.CompareTo(new ReleaseVersion(Version.Parse(current), version.Prerelease)));
+    }
+
+    [Fact]
     public void GetCompatibleReleaseAsset_ExcludesUnsupportedTarCompression()
     {
         using var manager = CreateManager();

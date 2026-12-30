@@ -87,7 +87,7 @@ flatpak install --user -y flathub org.freedesktop.Platform//25.08 org.freedeskto
 Fallout invokes Snapcraft with `--destructive-mode`, which is suitable for an isolated CI runner and does not require
 configuring an LXD or Multipass provider.
 
-`LinuxAppImage` downloads and caches the matching `appimagetool` automatically. FUSE 2 is optional; when it is not
+`LinuxAppImage` downloads and caches `appimagetool` 1.9.1 for the host and verifies the archive SHA-256 on every use. FUSE 2 is optional; when it is not
 available, Fallout extracts the AppImage tool before running it. macOS DMG/PKG creation uses the platform tools
 `hdiutil` and `pkgbuild`, and Windows Installer creation requires a WiX `.wixproj` and a Windows host.
 
@@ -244,8 +244,16 @@ FileAssociations =
 - **Windows WiX Installer**: Automatically registers Windows Explorer context menu / "Open with" handlers for each
   extension.
 - **macOS Bundles (`.app`)**: Automatically configures `CFBundleDocumentTypes` entries in `Info.plist`.
-- **Linux Bundles**: Automatically populates `MimeType` associations in `.desktop` files, adds `%F` arguments to `Exec`,
-  and includes AppStream mediatype metadata.
+- **Linux Bundles** populate `MimeType` associations in `.desktop` files and include AppStream mediatype metadata.
+  The desktop entry uses `%F` for MIME associations alone and `%U` when URL schemes are registered. With `%U`, files
+  may be passed as `file://` URIs.
+
+### macOS PKG signing
+
+Set `MacInstallerSigningIdentity` or `MacAppBundleOptions.InstallerSigningIdentity` to a
+`Developer ID Installer: …` identity to sign a PKG with `pkgbuild`. PKG notarization requires that identity in addition
+to the application signing identity. PKG creation can run unsigned when notarization is disabled.
+Build variable output masks the notary password.
 
 ### Windows installer options & WiX project
 
@@ -389,13 +397,19 @@ asset must contain Fallout's runtime identifier (`linux-x64`, `linux-arm64`, `os
 `osx-multiarch`) and use the standard extension for its packaging type. This is automatic with the default `AssetName`
 callback.
 
+Portable ZIP updates on Linux and Windows retain files absent from the incoming archive and keep a backup if restoring
+those files fails. A nonempty destination must contain the application executable at the incoming archive’s relative path.
+On Windows, close any application processes running from the destination before upgrading.
+
 Standalone assets retain the case of `SoftwareName` when installed: AppImages use
 `~/Applications/<software-name>.AppImage`, Linux .NET single-file executables use
 `~/.local/bin/<software-name>.bin`, and Windows .NET single-file executables use `<software-name>.exe`.
 
 Windows PowerShell first tries a Windows installer (`.msi`, then `.exe`), followed by the .NET single-file executable
 and finally the Portable zip. Single-file and Portable packages install under `%LOCALAPPDATA%\Programs\<package>` and
-add the executable directory to the current user's `PATH`. MSI packages run passively and request elevation when needed;
+add the executable directory to the current user's `PATH`, preserving existing environment-variable references.
+The script refuses to overwrite a registered MSI installation at that destination. MSI packages run passively and
+request elevation when needed;
 whether an MSI permits installing an older version is controlled by that installer project. Missing release versions and
 GitHub request failures are reported as concise script errors instead of raw PowerShell exceptions. Set
 `WindowsInstallScriptWinGetPackageId` to an exact WinGet package identifier to make the Windows script try a silent

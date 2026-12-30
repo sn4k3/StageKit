@@ -336,6 +336,10 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
     /// <summary>
     /// Gets or sets the current version of the application.
     /// </summary>
+    /// <remarks>
+    /// When it has the same number as the entry assembly informational version, update checks also use that version's
+    /// prerelease suffix, so <c>1.2.0-beta</c> is offered <c>1.2.0</c>.
+    /// </remarks>
     public Version CurrentVersion { get; init; } = EntryAssemblyVersion;
 
     /// <summary>
@@ -772,6 +776,11 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
     public async Task<bool> CheckForUpdatesAsync(Version baseVersion, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(baseVersion);
+        return await CheckForUpdatesAsync(new ReleaseVersion(baseVersion, []), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> CheckForUpdatesAsync(ReleaseVersion baseVersion, CancellationToken cancellationToken)
+    {
         ThrowIfDisposed();
         using var linkedCancellationSource =
             CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCancellationSource.Token);
@@ -830,7 +839,12 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
 
     internal IReadOnlyList<Release> SelectReleasesAhead(IEnumerable<Release> releases, Version baseVersion)
     {
-        var eligible = new List<(Release Release, Version Version)>();
+        return SelectReleasesAhead(releases, new ReleaseVersion(baseVersion, []));
+    }
+
+    internal IReadOnlyList<Release> SelectReleasesAhead(IEnumerable<Release> releases, ReleaseVersion baseVersion)
+    {
+        var eligible = new List<(Release Release, ReleaseVersion Version)>();
         foreach (var release in releases)
         {
             if (release.Draft || release.PublishedAt is null || release.Assets.Count == 0 ||
@@ -839,7 +853,7 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
                 continue;
             }
 
-            var version = release.GetTagVersion();
+            var version = ReleaseVersion.Parse(release.GetTagVersionStr());
             if (version is null || version.CompareTo(baseVersion) <= 0 || GetCompatibleReleaseAsset(release) is null)
             {
                 continue;
@@ -858,7 +872,8 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
     /// <returns><c>True</c> if an update is found; otherwise, <c>false</c>.</returns>
     public Task<bool> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
     {
-        return CheckForUpdatesAsync(CurrentVersion, cancellationToken);
+        return CheckForUpdatesAsync(
+            ReleaseVersion.FromCurrent(CurrentVersion, EntryApplication.AssemblyInformationalVersion), cancellationToken);
     }
 
     /// <summary>
@@ -1998,7 +2013,7 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
 
         void CompleteWindowsScript(string scriptFilePath)
         {
-            using var valueWriter = new StringWriter { NewLine = "\n" };
+            using var valueWriter = new StringWriter { NewLine = "\r\n" };
             UpdatumInstallScript.WriteWindowsValues(valueWriter, scriptFilePath, windowsValues);
             var script = File.ReadAllText(scriptFilePath);
             if (!script.Contains(windowsValuesMarker, StringComparison.Ordinal))
@@ -2026,7 +2041,6 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
         void WriteWindowsScriptHeader(TextWriter writer)
         {
             writer.WriteLine("setlocal disabledelayedexpansion");
-            writer.WriteLine("chcp 65001 >nul");
             writer.WriteLine("cd /d \"%~dp0\"");
             writer.WriteLine(windowsValuesMarker);
             writer.WriteLine();
@@ -2304,29 +2318,27 @@ public partial class UpdatumManager : DisposableObject, INotifyPropertyChanged
 
         void WriteLinuxScriptKillInstances(TextWriter writer)
         {
-            var killCommands = new List<string>(3);
-
+            var killCommands = new List<string>(2);
             if (EntryApplication.IsRunningFromDotNetProcess)
             {
-                // Dangerous if script run again latter.
-                //writer.WriteLine($"kill -9 {Environment.ProcessId}");
-            }
-            else if (!string.IsNullOrWhiteSpace(EntryApplication.ProcessName))
-            {
-                killCommands.Add($"{UpdatumInstallScript.KillByNameFunction} $SIGNAL \"${nameof(EntryApplication.ProcessName)}\"");
-            }
-
-            if (!string.IsNullOrWhiteSpace(EntryApplication.AssemblyName))
-            {
-                if (killCommands.Count == 0 || EntryApplication.ProcessName != EntryApplication.AssemblyName)
+                if (OperatingSystem.IsLinux() && !string.IsNullOrWhiteSpace(EntryApplication.AssemblyLocation))
                 {
-                    killCommands.Add($"pkill -$SIGNAL -f \"${nameof(EntryApplication.AssemblyName)}\"");
+                    UpdatumInstallScript.WriteLinuxKillDotNetAssemblyFunction(writer);
+                    killCommands.Add($"kill_dotnet_assembly $SIGNAL {EntryApplication.AssemblyLocation.QuoteBashAnsiCString()}");
                 }
             }
-
-            if (!string.IsNullOrWhiteSpace(EntryApplication.AssemblyLocation))
+            else
             {
-                killCommands.Add($"pkill -$SIGNAL -f \"dotnet.+{Regex.Escape(Path.GetFileName(EntryApplication.AssemblyLocation)).EscapeBashDoubleQuoted()}\"");
+                if (!string.IsNullOrWhiteSpace(EntryApplication.ProcessName))
+                {
+                    killCommands.Add($"{UpdatumInstallScript.KillByNameFunction} $SIGNAL {EntryApplication.ProcessName.QuoteBashAnsiCString()}");
+                }
+
+                if (!string.IsNullOrWhiteSpace(EntryApplication.AssemblyName) &&
+                    EntryApplication.ProcessName != EntryApplication.AssemblyName)
+                {
+                    killCommands.Add($"{UpdatumInstallScript.KillByNameFunction} $SIGNAL {EntryApplication.AssemblyName.QuoteBashAnsiCString()}");
+                }
             }
 
             if (killCommands.Count > 0)

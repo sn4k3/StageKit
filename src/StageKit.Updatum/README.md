@@ -53,6 +53,10 @@ The selected asset must be compatible with the application’s runtime identifie
 Windows application might publish `MyApp_win-x64_v1.0.0.zip`, while an installed build might publish an `.msi` with the same
 runtime identifier.
 
+Updatum compares release tags using SemVer precedence. A stable release is newer than a prerelease with the same
+numeric version, and build metadata does not affect precedence. The prerelease suffix of the running app comes from its
+informational version, when that has the same number as `CurrentVersion`.
+
 ## Basic usage
 
 ```csharp

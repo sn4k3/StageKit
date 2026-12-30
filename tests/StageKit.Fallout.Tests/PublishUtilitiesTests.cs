@@ -141,6 +141,13 @@ public class PublishUtilitiesTests
     /// Verifies that a changelog without a level-two release heading produces no release notes.
     /// </summary>
     [Fact]
+    public void ExtractLatestReleaseNotes_LevelOneReleaseKeepsSubheadings()
+    {
+        const string changelog = "# v1.2.3 (2026-12-29)\n\n## Fixed\n\nFixed a bug.\n\n# v1.2.2\nOlder notes.";
+        Assert.Equal("## Fixed\n\nFixed a bug.", ReleaseNotes.ExtractLatestReleaseNotes(changelog));
+    }
+
+    [Fact]
     public void ExtractLatestReleaseNotes_NoReleaseHeading_ReturnsNull()
     {
         Assert.Null(ReleaseNotes.ExtractLatestReleaseNotes("# Changelog\nNo releases"));

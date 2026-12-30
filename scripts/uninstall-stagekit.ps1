@@ -192,25 +192,39 @@ function Test-PathWithin([string] $Candidate, [string] $Root) {
     }
 }
 
+function Send-EnvironmentChange {
+    if (-not ('StageKitInstall.NativeMethods' -as [type])) {
+        Add-Type -Namespace StageKitInstall -Name NativeMethods -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern System.IntPtr SendMessageTimeout(System.IntPtr window, uint message, System.UIntPtr wParam,
+    string lParam, uint flags, uint timeout, out System.UIntPtr result);
+'@ -ErrorAction Stop
+    }
+    $result = [UIntPtr]::Zero
+    [void] [StageKitInstall.NativeMethods]::SendMessageTimeout([IntPtr] 0xffff, 0x001a, [UIntPtr]::Zero,
+        'Environment', 2, 1000, [ref] $result)
+}
+
 function Remove-UserPathEntries([string] $InstallDirectory) {
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if ([string]::IsNullOrWhiteSpace($userPath)) {
-        return
-    }
-
-    $entries = @($userPath -split ';' |
-        Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    $retainedEntries = @($entries |
-        Where-Object { -not (Test-PathWithin $_ $InstallDirectory) })
-    if ($retainedEntries.Count -eq $entries.Count) {
-        return
-    }
-
+    $key = $null
     try {
-        [Environment]::SetEnvironmentVariable('Path', ($retainedEntries -join ';'), 'User')
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+        if ($null -eq $key) { return }
+
+        $userPath = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ([string]::IsNullOrWhiteSpace($userPath)) { return }
+
+        $entries = @($userPath -split ';')
+        $retainedEntries = @($entries | Where-Object { -not (Test-PathWithin $_ $InstallDirectory) })
+        if ($retainedEntries.Count -eq $entries.Count) { return }
+
+        $key.SetValue('Path', ($retainedEntries -join ';'), $key.GetValueKind('Path'))
+        Send-EnvironmentChange
         Register-Removed 'user PATH entries'
     } catch {
         Register-Failure 'user PATH entries' $_.Exception.Message
+    } finally {
+        if ($null -ne $key) { $key.Dispose() }
     }
 }
 
