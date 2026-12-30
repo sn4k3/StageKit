@@ -1564,9 +1564,11 @@ public sealed class PrimitivesTests
             }
 
             using var cancellationSource = new CancellationTokenSource();
-            var task = ProcessHelper.StartProcessAsync(startInfo, true, cancel ? Timeout.Infinite : 2000,
+            // The timeout must outlast a cold PowerShell start, or the child is killed before it writes its PID.
+            var timeout = OperatingSystem.IsWindows() ? 15000 : 2000;
+            var task = ProcessHelper.StartProcessAsync(startInfo, true, cancel ? Timeout.Infinite : timeout,
                 true, cancellationSource.Token);
-            for (var attempt = 0; attempt < 100 && !File.Exists(pidPath); attempt++)
+            for (var attempt = 0; attempt < 300 && new FileInfo(pidPath) is not { Exists: true, Length: > 0 }; attempt++)
             {
                 await Task.Delay(50, TestContext.Current.CancellationToken);
             }

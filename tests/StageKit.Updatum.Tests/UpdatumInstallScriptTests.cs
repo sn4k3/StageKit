@@ -35,10 +35,13 @@ public sealed class UpdatumInstallScriptTests
         {
             var targetPath = Path.Combine(directory, executableName);
             var otherPath = Path.Combine(directory, executableName + "-other");
-            File.Copy("/bin/sleep", targetPath);
-            File.Copy("/bin/sleep", otherPath);
-            target = Process.Start(targetPath, "60");
-            other = Process.Start(otherPath, "60");
+            // Bash runs under any name, unlike multi-call coreutils binaries, and "read" blocks on the open stdin pipe.
+            File.Copy("/bin/bash", targetPath);
+            File.Copy("/bin/bash", otherPath);
+            target = Process.Start(new ProcessStartInfo(targetPath, ["-c", "read"]) { RedirectStandardInput = true });
+            other = Process.Start(new ProcessStartInfo(otherPath, ["-c", "read"]) { RedirectStandardInput = true });
+            Assert.NotNull(target);
+            Assert.NotNull(other);
 
             await using var writer = new StringWriter { NewLine = "\n" };
             UpdatumInstallScript.WriteUnixKillByNameFunction(writer);
